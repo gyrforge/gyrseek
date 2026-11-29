@@ -9,9 +9,12 @@ Think of it as a behavioral diff between "the version you're about to install" a
 ```bash
 # Instead of:        npm install lodash
 # You run:           ./target/release/gyrseek npm install lodash
+#
+# That scans and reports, and never runs the install itself. To let it run once the scan is clear:
+#                    ./target/release/gyrseek npm install lodash --allow-run
 ```
 
-If nothing suspicious is found, your original command is forwarded and runs normally. If something new shows up, `gyrseek` aborts and tells you why.
+If something new shows up, `gyrseek` aborts and tells you why. If nothing suspicious is found, it prints the exact command it vetted and **stops there**. gyrseek is a scanner: running your package manager **on your machine** is a separate, explicit step. (The scan itself does install and load each version under test — that is how it watches them — but inside the sandbox, never in your project.) Add `--allow-run` (or set `allow_run: true` in the config) to let it run the command once the scan is clear.
 
 > [!WARNING]
 > **Scope: supply chain malware only.** `gyrseek` is built specifically to catch malware that infects packages and acts at install time, in the style of Shai-Hulud: credential theft, new network endpoints, downloaded or dropped executables, and similar behavior changes between versions. It is **not suitable for protecting against other types of sophisticated malware**, such as targeted or anti-analysis malware, malware that evades tracing or detects it is being scanned, or anything that tries to escape the sandbox. For **second-stage payloads**, `gyrseek` detects the behavior of a second stage happening during the install (for example a new network endpoint, a downloaded or dropped executable, or a newly started process), but it does **not analyze the payload itself**: it never inspects what the downloaded code does or contains. A loader that fetches or runs its real payload outside the install window (after a delay, on first import, on a later run, or only under conditions the sandbox does not reproduce) will not show that behavior during the scan at all. A clear result means no new install-time behavior was observed compared with the baseline versions. It does not mean the package is safe. See [Package Related Supply Chain Attack Detection Coverage](docs/DETECTION_COVERAGE.md#package-related-supply-chain-attack-detection-coverage) for what is and is not covered.
@@ -242,9 +245,9 @@ cargo run npm install lodash
    - **Artifacts**: post-install file inventory of every installed file — binary executables, suspicious `.pth` files, unexpected runtimes, and large files (see [Post-Install Artifact Detection](docs/DETECTION.md#post-install-artifact-behavior-detection)).
 5. **Decide**:
    - If one or more behavioral anomalies are found (e.g., new endpoint, clone behavior, process execution, sensitive file read, or artifact finding) → **all findings are aggregated, reported together, and the install is blocked (exits non-zero)**. It does not short-circuit on the first failure.
-   - Nothing new → **forward your original command**.
+   - Nothing new → **print the command it vetted and stop**. With `--allow-run` (or `allow_run: true`) it runs that command instead: version-pinned to what was scanned, and frozen to the lockfile where one was read, so it is usually not the command you typed.
 6. **Fail closed**: if a package target was expected but couldn't be detected — _or if the sandbox produced no trace at all_ (e.g. `strace` could not attach) — `gyrseek` blocks rather than letting the command through. A blank trace is never treated as a clean, zero-activity install. New artifact findings across versions also fail closed.
-7. **Propagate the host exit code**: when the original command is forwarded, `gyrseek` exits with the package manager's own status. A failed install (non-zero) surfaces as non-zero, so agents and CI `$?` checks are not misled into thinking a broken install succeeded.
+7. **Propagate the host exit code**: when `gyrseek` runs the command for you (`--allow-run`), it exits with the package manager's own status. A failed install (non-zero) surfaces as non-zero, so agents and CI `$?` checks are not misled into thinking a broken install succeeded.
 
 This gives you a _behavioral_ signal, rather than relying only on package metadata.
 

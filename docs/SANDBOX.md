@@ -120,6 +120,19 @@ On the non-prebuilt path gyrseek supplies `uv` (`python -m pip install uv`) and 
 (`corepack enable pnpm`, falling back to `npm install -g pnpm`) itself, so only a prebuilt image has
 to ship them. That is also why the check runs after setup rather than before it.
 
+**A prebuilt image's pnpm version matters for detection.** pnpm 10 and later do not run a
+dependency's install scripts, so each probe passes `--allow-build=<the package it is scanning>` —
+otherwise a package whose payload is a `postinstall` hook is never executed, and the result is
+either a failed install (the package blocked for the wrong reason) or, on a pnpm that only warns,
+**a clear report on a package that was never exercised**. The flag exists from **pnpm 10.4**, and
+gyrseek passes it only when the version in the image is at least that, so an older pnpm is given no
+flag rather than one it would reject.
+
+pnpm 9 and earlier need nothing: they run install scripts anyway. The gap is **pnpm 10.0–10.3**,
+which neither runs install scripts nor accepts either build flag. If your prebuilt image pins pnpm,
+pin it at 10.4 or later; the default path's corepack pnpm is well past that. Check with
+`docker run --rm <your image> pnpm --version`.
+
 ### The part people get wrong
 
 **Setting a custom image does not imply prebuilt mode.** `GYRSEEK_*_SCANNER_IMAGE` and

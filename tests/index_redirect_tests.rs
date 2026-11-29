@@ -29,6 +29,10 @@ fn run(
     );
     let output = common::gyrseek()
         .args(args)
+        // Several cases here assert that a trusted host is let *through*, which means the
+        // command is forwarded. Opt in to forwarding: without --allow-run a clear
+        // scan reports the vetted command and installs nothing, so the shim records nothing.
+        .arg("--allow-run")
         .current_dir(dir.join("project"))
         .env("PATH", path)
         .env("HOME", dir.join("home"))
@@ -213,9 +217,41 @@ fn a_command_with_only_non_registry_specs_is_checked_too() {
         &[],
     );
     assert_refused(code, &out, &seen);
+    // The index check runs *before* the cannot-compare refusal, so a redirected registry is
+    // still reported as a redirect rather than masked by it. The mixed command takes the same
+    // order: its targets are refused while parsing, which happens before the runner is touched,
+    // so the check has to be made first for the diagnostic to name the real problem.
+    let (code, out, seen) = run(
+        dir.path(),
+        &[
+            "npm",
+            "install",
+            "lodash",
+            "./local-pkg",
+            "--registry",
+            EVIL,
+        ],
+        &[],
+    );
+    assert_refused(code, &out, &seen);
+    assert!(
+        !out.contains("cannot compare"),
+        "the redirect is the more fundamental problem and is reported first: {out}"
+    );
+    // pnpm reaches the same block through `add`, so it must order the two the same way.
+    let (code, out, seen) = run(
+        dir.path(),
+        &["pnpm", "add", "lodash", "./local-pkg", "--registry", EVIL],
+        &[],
+    );
+    assert_refused(code, &out, &seen);
+    assert!(!out.contains("cannot compare"), "{out}");
+    // With the settings clean, the command is refused for the other reason instead: a local path
+    // has no published version history, so gyrseek will not install it (#520).
     let (code, out, seen) = run(dir.path(), &["npm", "install", "./local-pkg"], &[]);
-    assert_eq!(code, Some(0), "{out}");
-    assert_eq!(seen.unwrap(), ["install", "./local-pkg"]);
+    assert_eq!(code, Some(1), "{out}");
+    assert!(out.contains("cannot compare"), "{out}");
+    assert!(seen.is_none(), "nothing may be forwarded: {seen:?}");
 }
 
 #[test]

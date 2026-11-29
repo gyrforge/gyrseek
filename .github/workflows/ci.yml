@@ -430,6 +430,17 @@ jobs:
           GYRSEEK_DOCKER_APPARMOR_PROFILE: true
         run: just test-import-npm
 
+      # A real attack-shaped package: 0.3.0 of this conference demo reads ~/.aws/credentials from a
+      # postinstall hook its neighbouring versions do not have. gyrseek must block it *for that
+      # behaviour* — exit 1 alone would also be produced by a package that simply fails to install,
+      # which is why the test asserts the process-execution anomaly and the program it named.
+      - name: Just test a package that acts maliciously (npm)
+        env:
+          GYRSEEK_NPM_SCANNER_PREBUILT: true
+          GYRSEEK_NPM_SCANNER_IMAGE: "gyrseek-npm-scanner:latest"
+          GYRSEEK_DOCKER_APPARMOR_PROFILE: true
+        run: just test-malicious-npm
+
   # The only end-to-end scan whose probe count spans several containers: the frozen 84-package
   # lockfile in tests/scale is 252 probes over 8 containers, exercising probe_chunks,
   # multi-container batching and sequential trace streaming against real packages. About 5 minutes,
@@ -509,7 +520,14 @@ jobs:
           GYRSEEK_NPM_SCANNER_PREBUILT: true
           GYRSEEK_NPM_SCANNER_IMAGE: "gyrseek-npm-scanner:latest"
           GYRSEEK_DOCKER_APPARMOR_PROFILE: true
-        run: just test-pnpm
+        # The only CI step that passes --allow-run, deliberately. Installing is
+        # opt-in, so every other job exercises the default: scan, report, install nothing —
+        # which is what users get. One job still has to prove the forward works end to end,
+        # and pnpm is both the cheapest (no Python venv, no compile) and the only recipe that
+        # *needs* it: tests/pnpm/pnpm-lock.yaml is generated rather than committed, so
+        # `pnpm add lodash` must really install for the `--frozen-lockfile` step after it to
+        # have a lockfile to read.
+        run: just test-pnpm "--allow-run"
 
       # Real package manager and sandbox with a local stand-in mirror: redirects are refused until the
       # host is trusted, and a drifted lockfile is not re-resolved.
@@ -519,6 +537,17 @@ jobs:
           GYRSEEK_NPM_SCANNER_IMAGE: "gyrseek-npm-scanner:latest"
           GYRSEEK_DOCKER_APPARMOR_PROFILE: true
         run: just test-redirects-pnpm
+
+      # The same attack-shaped package as the npm job. pnpm matters on its own here: it refuses to
+      # run a dependency's install scripts by default and fails the install over it, so without the
+      # probe asking it to run them the payload would never execute and the package would be blocked
+      # as a broken install rather than as the behaviour it performs (FIXED #528).
+      - name: Just test a package that acts maliciously (pnpm)
+        env:
+          GYRSEEK_NPM_SCANNER_PREBUILT: true
+          GYRSEEK_NPM_SCANNER_IMAGE: "gyrseek-npm-scanner:latest"
+          GYRSEEK_DOCKER_APPARMOR_PROFILE: true
+        run: just test-malicious-pnpm
 
   cargo-audit:
     name: Dependency advisory scan

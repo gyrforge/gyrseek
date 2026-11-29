@@ -62,11 +62,14 @@ start_proxy() { # <upstream>
 }
 
 # gyrseek <dir> <args...>: sets OUT and CODE.
+# --allow-run: several checks below assert that a trusted mirror lets the install
+# through and that left-pad really lands in node_modules, so this file has to opt in to
+# forwarding. It is harmless on the refusal cases, which stop before anything is forwarded.
 gyrseek() {
   local dir=$1
   shift
   CODE=0
-  OUT=$(cd "$dir" && "$bin" ${extra[@]+"${extra[@]}"} "$@" 2>&1) || CODE=$?
+  OUT=$(cd "$dir" && "$bin" ${extra[@]+"${extra[@]}"} --allow-run "$@" 2>&1) || CODE=$?
 }
 
 trust_mirror() { printf 'trusted_index_hosts:\n  - 127.0.0.1\n' >"$1/gyrseek.yaml"; }

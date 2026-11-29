@@ -107,8 +107,15 @@ test-import-pip +args='': build
 test-import-npm +args='': build
     tests/e2e/import.sh npm "{{bin}}" {{args}}
 
+# A package that reads ~/.aws/credentials from a postinstall hook must be blocked for that behaviour, not merely fail to install (needs Docker and the network)
+test-malicious-npm +args='': build
+    tests/e2e/malicious.sh npm "{{bin}}" {{args}}
+
+test-malicious-pnpm +args='': build
+    tests/e2e/malicious.sh pnpm "{{bin}}" {{args}}
+
 # Run all Docker end-to-end tests
-test-docker: test-npm test-pnpm test-pip test-poetry test-uv test-redirects-npm test-redirects-pnpm test-redirects-pip test-redirects-poetry test-redirects-uv test-native-pip test-native-npm test-import-pip test-import-npm
+test-docker: test-npm test-pnpm test-pip test-poetry test-uv test-redirects-npm test-redirects-pnpm test-redirects-pip test-redirects-poetry test-redirects-uv test-native-pip test-native-npm test-import-pip test-import-npm test-malicious-npm test-malicious-pnpm
 
 # Install to local machine
 install:
