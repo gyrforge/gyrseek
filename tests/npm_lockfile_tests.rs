@@ -76,6 +76,67 @@ fn local_lockfile_entries_are_named_as_not_compared() {
     );
 }
 
+/// A bundled dependency is installed but never resolved on its own, so `Testing N package(s)` is
+/// not the whole tree. It is covered by the scan of the package that carries it, so the notice
+/// explains the count rather than reporting a gap — and it must not appear when nothing is bundled.
+#[test]
+fn bundled_dependencies_are_explained_and_only_when_there_are_some() {
+    let dir = tempfile::tempdir().expect("temp dir");
+    fs::write(dir.path().join("package.json"), r#"{"dependencies":{}}"#).unwrap();
+    fs::write(
+        dir.path().join("package-lock.json"),
+        r#"{"lockfileVersion":3,"packages":{"":{"name":"app"},
+            "node_modules/left-pad":{"version":"1.3.0","resolved":"https://registry.npmjs.org/left-pad/-/left-pad-1.3.0.tgz"},
+            "node_modules/left-pad/node_modules/tiny-dep":{"version":"1.0.0","inBundle":true}}}"#,
+    )
+    .unwrap();
+    let (_, out) = run(dir.path(), &["npm", "install"]);
+    assert!(
+        out.contains("1 bundled dependency is not scanned separately: tiny-dep (inside left-pad)"),
+        "the carrier must be named: {out}"
+    );
+    assert!(
+        out.contains("covered by the scan of the package that carries them"),
+        "the notice must say why this is not a gap: {out}"
+    );
+    assert!(
+        out.contains("Testing 1 package(s)"),
+        "the bundled copy is not scanned on its own: {out}"
+    );
+
+    // Nothing bundled, nothing said.
+    let (_, out) = run(project_with_lock().path(), &["npm", "install"]);
+    assert!(!out.contains("bundled"), "{out}");
+
+    // A package such as `npm` itself bundles dozens, so the list is capped and the rest counted.
+    let dir = tempfile::tempdir().expect("temp dir");
+    fs::write(dir.path().join("package.json"), r#"{"dependencies":{}}"#).unwrap();
+    let bundled: String = (1..=7)
+        .map(|i| format!(r#""node_modules/left-pad/node_modules/dep-{i}":{{"version":"1.0.0","inBundle":true}},"#))
+        .collect();
+    fs::write(
+        dir.path().join("package-lock.json"),
+        format!(
+            r#"{{"lockfileVersion":3,"packages":{{"":{{"name":"app"}},{bundled}
+            "node_modules/left-pad":{{"version":"1.3.0","resolved":"https://registry.npmjs.org/left-pad/-/left-pad-1.3.0.tgz"}}}}}}"#
+        ),
+    )
+    .unwrap();
+    let (_, out) = run(dir.path(), &["npm", "install"]);
+    assert!(
+        out.contains("7 bundled dependencies are not scanned separately"),
+        "{out}"
+    );
+    assert!(
+        out.contains("and 2 more"),
+        "five are named and the rest counted: {out}"
+    );
+    assert!(
+        !out.contains("dep-7 (inside left-pad)"),
+        "the list is capped: {out}"
+    );
+}
+
 /// Two shapes the single-entry case does not cover: the plural wording, and a lockfile that is
 /// *only* local entries — a pure-workspace repository, where "no registry packages to scan" on its
 /// own reads as an empty file rather than as a lockfile gyrseek cannot compare anything in.

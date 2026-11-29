@@ -15,10 +15,11 @@ use std::process::Command;
 use serde::{Deserialize, Deserializer};
 
 use parsing::{
-    RangeRequest, changed_inputs, check_ranges_against_scanned, freeze_lockfile_install,
-    freeze_uv_sync, has_only_non_registry_npm_specs, is_lockfile_only_command,
-    local_lockfile_entries, parse_npm_install_targets_with, parse_poetry_lock, parse_pylock,
-    parse_python_install_targets, parse_requirements_packages_from_content, parse_uv_lock,
+    RangeRequest, bundled_lockfile_entries, changed_inputs, check_ranges_against_scanned,
+    freeze_lockfile_install, freeze_uv_sync, has_only_non_registry_npm_specs,
+    is_lockfile_only_command, local_lockfile_entries, parse_npm_install_targets_with,
+    parse_poetry_lock, parse_pylock, parse_python_install_targets,
+    parse_requirements_packages_from_content, parse_uv_lock,
     parse_uv_lock_upgrade_packages_from_args, read_input, recorded_inputs,
     redact_credentialed_urls, redact_urls, rewrite_args_at,
 };
@@ -2435,6 +2436,7 @@ async fn scan_targets(
         return None;
     }
     report_local_lockfile_entries();
+    report_bundled_lockfile_entries();
     scan_many_with_cache(scan_cache, runner, manager, targets, policy).await
 }
 
@@ -2454,6 +2456,43 @@ fn report_local_lockfile_entries() {
         local.len(),
         if local.len() == 1 { "y is" } else { "ies are" },
         local.join(", ")
+    );
+}
+
+/// Explains why `Testing N package(s)` is not the whole tree when a package carries its
+/// dependencies inside its own tarball. This is an explanation of the count, not a gap: a bundled
+/// copy has no published releases of its own to diff against, and it is covered by the scan of the
+/// package that carries it — its files arrive in that package's install, so they are in its trace
+/// and its artifact inventory, compared against what the earlier versions carried (FIXED #529).
+/// The one exception is a carrier listed in `internal_package_exemptions`, which gyrseek skips
+/// entirely: nothing is scanned then, and the notice says so rather than claiming cover it does not
+/// have.
+fn report_bundled_lockfile_entries() {
+    let bundled = bundled_lockfile_entries();
+    if bundled.is_empty() {
+        return;
+    }
+    const SHOWN: usize = 5;
+    let more = bundled.len().saturating_sub(SHOWN);
+    let names = bundled
+        .iter()
+        .take(SHOWN)
+        .cloned()
+        .collect::<Vec<_>>()
+        .join(", ");
+    let and_more = if more > 0 {
+        format!(", and {more} more")
+    } else {
+        String::new()
+    };
+    println!(
+        "\u{2139}\u{fe0f} [gyrseek] {} bundled dependenc{} not scanned separately: {names}{and_more}. They ship inside another package's tarball rather than being downloaded on their own, so they have no published releases to compare against — they are covered by the scan of the package that carries them, whose install and installed files include them — unless that package is in `internal_package_exemptions`, which skips it entirely, in which case neither is scanned.",
+        bundled.len(),
+        if bundled.len() == 1 {
+            "y is"
+        } else {
+            "ies are"
+        },
     );
 }
 

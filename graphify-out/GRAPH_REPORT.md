@@ -1,24 +1,24 @@
 # Graph Report - gyrseek  (2026-11-29)
 
 ## Corpus Check
-- 117 files · ~235,064 words
+- 117 files · ~237,887 words
 - Verdict: corpus is large enough that graph structure adds value.
 - Unclassified: 11 file(s) not represented in the graph (top: (none) 7, .npm 1, .python 1)
 
 ## Summary
-- 2585 nodes · 4603 edges · 229 communities (178 shown, 51 thin omitted)
-- Extraction: 94% EXTRACTED · 6% INFERRED · 0% AMBIGUOUS · INFERRED: 259 edges (avg confidence: 0.84)
+- 2594 nodes · 4618 edges · 225 communities (174 shown, 51 thin omitted)
+- Extraction: 94% EXTRACTED · 6% INFERRED · 0% AMBIGUOUS · INFERRED: 264 edges (avg confidence: 0.84)
 - Token cost: 0 input · 0 output
 
 ## Graph Freshness
-- Built from commit: `ff5948e1`
+- Built from commit: `76aef202`
 - Run `git rev-parse HEAD` and compare to check if the graph is stale.
 - Run `graphify update .` after code changes (no API cost).
 
 ## Community Hubs (Navigation)
-- extract_dns_map
+- unescape_strace_string
 - check_phase
-- select_effective_baselines
+- cli_burst_exit_tests.rs
 - scanning.rs
 - sandbox.rs
 - Bun Execution Detection & Exemptions
@@ -40,7 +40,7 @@
 - index_settings.rs
 - runtime_image.rs
 - filter_domain_allowlisted_new_connections_with
-- unescape_strace_string
+- extract_dns_map
 - rewrite_args_with_pinned_versions
 - Custom scanner images
 - Critical Impact
@@ -58,7 +58,7 @@
 - Prevent Cross-Site Scripting (XSS)
 - LLM Security Skill
 - Configuration
-- extract_sensitive_file_reads
+- select_effective_baselines
 - lock_verify.rs
 - General Best Practices for Avoiding Race Conditions
 - Semgrep Rule Creation Workflow
@@ -79,7 +79,7 @@
 - terraform-gcp.md
 - Categories
 - LLM Security Guidelines (OWASP Top 10 for LLM 2025)
-- classify_inventory_lines
+- check_import
 - Network Behavior Detection
 - Prevent Cross-Site Request Forgery
 - Secure Kubernetes Configurations
@@ -117,7 +117,7 @@
 - Ensure Memory Safety
 - Threat Model & Accepted Risks
 - Validation checklist
-- required_programs_step
+- extract_connection_ips
 - How It Works
 - Prebuilt Scanner Images
 - with
@@ -127,27 +127,26 @@
 - Development: Recipes and Testing
 - env_lock
 - Pattern Operators
-- ProbeTrace
+- trace_one_container
 - .yamllint.yaml
 - Prevent Regular Expression DoS (ReDoS)
 - ponytail-review/SKILL.md
 - AppArmor
 - Common Patterns by Vulnerability
 - Configuration
-- classify_requirement
+- required_programs_step
+- take_flag
 - code-injection.md
 - Quick Start
 - scale/package.json
 - frozen_forward_tests.rs
 - Seccomp
 - run
-- has_only_non_registry_npm_specs
 - steps
-- new_artifact_findings_vs_baseline
+- NpmResponse
 - read_frames
 - Security Policy
 - Releasing gyrseek
-- cli_burst_exit_tests.rs
 - run
 - Usage
 - reviews
@@ -197,7 +196,6 @@
 - on
 - mirror_proxy.py
 - Step 6: Validate and Test
-- size_to_bytes
 - Step 4: Choose Pattern Operators
 - Step 5: Write Taint Rules
 - steps
@@ -216,12 +214,9 @@
 - import.sh
 - release.yml
 - build_matrix_script_with
-- load_yaml
+- extract_sensitive_file_reads
 - malicious.sh
 - sandbox_startup_exit_tests.rs
-- read_input
-- docker_apparmor_profile_name
-- parse_global_options
 - release
 - build
 - verify
@@ -231,40 +226,40 @@
 - Prebuilt Scanner Images
 - updates
 - macos-build-and-test
-- .probe
 - forward_fail_closed_tests.rs
-- deserialize_new_package_exemptions
-- NpmResponse
+- ProbeTrace
+- load_yaml
+- pnpm_routing_tests.rs
 - fs
 
 ## God Nodes (most connected - your core abstractions)
 1. `scan_packages_versions()` - 56 edges
 2. `load()` - 47 edges
-3. `run()` - 41 edges
+3. `run()` - 40 edges
 4. `Code Security` - 31 edges
 5. `read_import_run()` - 29 edges
-6. `gyrseek()` - 29 edges
-7. `find_new_connections_domain_aware()` - 28 edges
+6. `find_new_connections_domain_aware()` - 28 edges
+7. `gyrseek()` - 27 edges
 8. `extract_process_exec_signatures()` - 26 edges
 9. `check_phase()` - 25 edges
-10. `load_policy_config()` - 23 edges
+10. `gyrseek` - 22 edges
 
 ## Surprising Connections (you probably didn't know these)
-- `extract_process_exec_signatures()` --references--> `Shai-Hulud campaign`  [INFERRED]
-  src/scanning.rs → README.md
 - `run()` --implements--> `Fail-closed policy`  [INFERRED]
   src/lib.rs → README.md
-- `forward_confirmed_hostname()` --implements--> `FCrDNS (forward-confirmed reverse DNS)`  [INFERRED]
+- `extract_process_exec_signatures()` --references--> `Shai-Hulud campaign`  [INFERRED]
   src/scanning.rs → README.md
 - `Repository Memory` --references--> `every_post_scan_path_respects_the_opt_in()`  [EXTRACTED]
   CLAUDE.md → tests/frozen_forward_tests.rs
+- `forward_confirmed_hostname()` --implements--> `FCrDNS (forward-confirmed reverse DNS)`  [INFERRED]
+  src/scanning.rs → README.md
 - `rewrite_args_with_pinned_versions()` --implements--> `Exact-version pinning of forwarded command`  [INFERRED]
   src/parsing.rs → README.md
 
 ## Import Cycles
-- 1-file cycle: `src/scanning.rs -> src/scanning.rs`
-- 1-file cycle: `src/sandbox.rs -> src/sandbox.rs`
 - 1-file cycle: `src/lib.rs -> src/lib.rs`
+- 1-file cycle: `src/sandbox.rs -> src/sandbox.rs`
+- 1-file cycle: `src/scanning.rs -> src/scanning.rs`
 
 ## Hyperedges (group relationships)
 - **Docker sandbox hardening layers** — docs_docker_security_sys_ptrace, docs_docker_security_seccomp, docs_docker_security_apparmor, docs_docker_security_unprivileged_payload [EXTRACTED 0.90]
@@ -276,35 +271,35 @@
 - **Install-time behavioral signal extraction** — src_scanning_extract_connection_ips, src_scanning_extract_git_clone_signatures, src_scanning_extract_process_exec_signatures [INFERRED 0.85]
 - **Scan-then-forward orchestration pipeline** — src_lib_run, src_scanning_scan_packages_versions, src_lib_forward_pinned_command [INFERRED 0.85]
 
-## Communities (229 total, 51 thin omitted)
+## Communities (225 total, 51 thin omitted)
 
-### Community 0 - "extract_dns_map"
+### Community 0 - "unescape_strace_string"
 Cohesion: 0.11
-Nodes (19): dns_interceptor_end_to_end_with_realistic_strace_trace(), extract_dns_map(), extract_dns_map_connect_failure_ignored(), extract_dns_map_empty_trace(), extract_dns_map_ipv6_tcp_dns_response(), extract_dns_map_ipv6_udp_dns_response(), extract_dns_map_malformed_payload_skipped(), extract_dns_map_mixed_udp_and_tcp_dns() (+11 more)
+Nodes (17): a_different_order_of_a_repeated_option_is_a_different_clone(), a_version_that_adds_a_risky_clone_option_is_new_behaviour(), clone_sigs(), extract_git_clone_signatures(), git_clone_argument(), git_clone_risky_long(), git_clone_signatures_name_the_repository_and_the_risky_options(), parse_execve_argvs() (+9 more)
 
 ### Community 1 - "check_phase"
-Cohesion: 0.06
-Nodes (30): InstallFailure, add_block_reason(), AllowlistRefs, check_import(), check_phase(), FailingInstallRunner, failure_tails(), filter_allowlisted_process_exec_signatures() (+22 more)
+Cohesion: 0.07
+Nodes (29): a_dropped_file_is_compared_by_path_whatever_its_size(), a_hash_or_version_in_a_vendored_file_name_does_not_make_the_file_new(), a_new_or_different_executable_is_still_new(), AllowlistRefs, artifact_allowlist_does_not_leak_across_packages(), artifact_allowlist_matches_exact_finding_and_prefix(), artifact_key(), check_phase() (+21 more)
 
-### Community 2 - "select_effective_baselines"
-Cohesion: 0.12
-Nodes (17): baseline_count_limits_fetched_baselines_without_overrides(), baseline_count_zero_does_not_fail_closed(), baseline_count_zero_returns_no_effective_baselines(), baseline_count_zero_with_override_equal_to_current_returns_empty(), BaselineOverrides, both_override_slots_none_falls_through_to_fetched_baselines(), both_overrides_equal_to_current_skipped_and_filled_from_fetched(), duplicate_override_versions_are_deduped_and_truncated() (+9 more)
+### Community 2 - "cli_burst_exit_tests.rs"
+Cohesion: 0.23
+Nodes (10): a_blocked_scan_installs_nothing_even_with_the_opt_in(), exits_with_code_1_and_rejects_versions_newer_than_72_hours_by_default(), exits_with_code_1_and_uses_configured_release_burst_window_hours(), exits_with_code_1_and_warning_when_release_burst_threshold_triggers(), exits_with_code_1_when_minimum_release_age_package_is_not_met(), minimum_release_age_package_runs_before_burst_threshold(), new_package_exemptions_list_format_rejected_with_hard_error(), new_package_exemptions_map_format_loaded_successfully() (+2 more)
 
 ### Community 3 - "scanning.rs"
 Cohesion: 0.03
-Nodes (77): DNS wire-format parser (extract_dns_map), scan_packages_versions / ScanReport, a_candidate_that_ran_something_new_before_failing_reports_both(), a_failed_baseline_is_dropped_and_the_clean_ones_still_compare(), a_url_allowlist_entry_does_not_cover_risky_clone_options(), ARTIFACT_DELIMITER, burst_policy_emits_warning_when_triggered(), burst_policy_no_warning_below_threshold_or_disabled() (+69 more)
+Nodes (68): DNS wire-format parser (extract_dns_map), scan_packages_versions / ScanReport, a_file_outside_work_is_a_dropped_file_and_one_inside_is_not(), a_url_allowlist_entry_does_not_cover_risky_clone_options(), ARTIFACT_DELIMITER, artifact_delimiter_pipe_in_path_is_not_injected(), burst_policy_emits_warning_when_triggered(), burst_policy_no_warning_below_threshold_or_disabled() (+60 more)
 
 ### Community 4 - "sandbox.rs"
 Cohesion: 0.03
-Nodes (54): a_log_that_was_cut_short_never_counts_as_only_a_missing_dependency(), a_name_a_module_lacks_is_not_a_missing_dependency(), APPARMOR_LOAD_ERR, ARTIFACT_INVENTORY_NODE, ARTIFACT_INVENTORY_PYTHON, build_matrix_script(), DEFAULT_MEM_LIMIT, DEFAULT_PROBE_TIMEOUT_SECS (+46 more)
+Nodes (60): a_log_that_was_cut_short_never_counts_as_only_a_missing_dependency(), a_name_a_module_lacks_is_not_a_missing_dependency(), announce_seccomp_status(), APPARMOR_LOAD_ERR, ARTIFACT_INVENTORY_NODE, ARTIFACT_INVENTORY_PYTHON, build_matrix_script(), build_runner_from_env() (+52 more)
 
 ### Community 5 - "Bun Execution Detection & Exemptions"
 Cohesion: 0.07
 Nodes (46): validate_allowlist_pkg_key, accepts_new_package_exemptions_empty_list_as_no_exemptions(), baseline_count_zero_falls_back_to_default_two(), clamps_min_baseline_age_hours_to_hard_floor(), DEFAULT_CONFIG_PATH, domain_allowlist_bare_tld_rejected_in_global_and_per_package_positions(), domain_allowlist_empty_value_dropped_in_global_and_per_package_positions(), domain_allowlist_star_value_rejected_in_global_and_per_package_positions() (+38 more)
 
 ### Community 6 - "FCrDNS Allowlist Verification"
-Cohesion: 0.08
-Nodes (57): ImportRun, a_candidate_that_fails_to_load_when_a_baseline_loaded_blocks(), a_candidate_that_loads_when_no_baseline_did_is_not_compared(), a_candidate_that_only_misses_a_dependency_is_warned_about_not_blocked(), a_failed_install_blocks_only_its_own_package_in_a_batch(), a_failed_load_still_compares_what_ran_before_the_failure(), a_load_that_times_out_blocks_whichever_version_it_was(), a_missing_dependency_does_not_hide_what_ran_before_it() (+49 more)
+Cohesion: 0.06
+Nodes (65): ImportRun, a_candidate_that_fails_to_load_when_a_baseline_loaded_blocks(), a_candidate_that_loads_when_no_baseline_did_is_not_compared(), a_candidate_that_only_misses_a_dependency_is_warned_about_not_blocked(), a_candidate_that_ran_something_new_before_failing_reports_both(), a_failed_baseline_is_dropped_and_the_clean_ones_still_compare(), a_failed_install_blocks_only_its_own_package_in_a_batch(), a_failed_load_still_compares_what_ran_before_the_failure() (+57 more)
 
 ### Community 7 - "High Impact"
 Cohesion: 0.06
@@ -319,16 +314,16 @@ Cohesion: 0.50
 Nodes (4): CanaryTrap FIFO decoys, NonoRunner backend, PathShims, scan_target_artifacts / classify_inventory_lines
 
 ### Community 10 - "run"
-Cohesion: 0.13
-Nodes (14): exit_with(), GyrSeek, LazyRunner, no_sandbox_flag_is_consumed_wherever_it_appears(), run(), shell_command_line(), take_allow_run_flag(), take_flag() (+6 more)
+Cohesion: 0.17
+Nodes (12): exit_with(), GyrSeek, run(), shell_command_line(), the_reported_command_is_the_one_that_would_have_run(), a_file_that_appears_after_the_scan_is_detected(), a_lockfile_edited_after_it_was_read_is_detected_before_forwarding(), changed_inputs() (+4 more)
 
 ### Community 11 - "Semgrep Quick Reference"
 Cohesion: 0.15
 Nodes (13): Basic Structure, Commands, Metadata Fields, Path Filtering, Propagators, Required Rule Fields, Semgrep Quick Reference, Source/Sink Options (+5 more)
 
 ### Community 12 - "strings"
-Cohesion: 0.13
-Nodes (27): a_no_argument_install_is_frozen_to_the_scanned_lockfile(), a_range_argument_is_replaced_by_the_scanned_version_on_forward(), an_attached_short_r_option_on_the_command_line_is_scanned(), check_ranges_against_scanned(), direct_references_and_malformed_specs_are_still_rejected_on_the_command_line(), freeze_lockfile_install(), npm_install_commands_scan_latest_for_ranges_and_reject_tags(), npm_positions_are_recorded_and_used_for_the_rewrite() (+19 more)
+Cohesion: 0.11
+Nodes (37): a_no_argument_install_is_frozen_to_the_scanned_lockfile(), a_range_argument_is_replaced_by_the_scanned_version_on_forward(), check_ranges_against_scanned(), direct_references_and_malformed_specs_are_still_rejected_on_the_command_line(), freeze_lockfile_install(), has_only_non_registry_npm_specs(), is_lockfile_only_command(), is_non_registry_npm_spec() (+29 more)
 
 ### Community 13 - "Docker Security"
 Cohesion: 0.20
@@ -351,12 +346,12 @@ Cohesion: 0.13
 Nodes (22): active_test_env_vars(), age_filter_includes_versions_exactly_at_cutoff(), age_filter_keeps_only_versions_older_than_cutoff(), age_filter_skips_candidates_without_publish_timestamps(), age_filter_still_respects_baseline_count_limit(), BaselineHistory, burst_count_is_not_inflated_by_created_modified(), check_override_ages() (+14 more)
 
 ### Community 18 - "scan_r"
-Cohesion: 0.18
-Nodes (17): a_bad_nested_include_fails_closed(), a_range_inside_a_requirements_file_is_rejected_because_it_cannot_be_pinned(), boolean_flags_never_swallow_the_package_after_them(), command_lines_with_missing_values_or_empty_arguments_do_not_panic(), every_include_spelling_is_followed(), flag_values_are_not_mistaken_for_packages(), include_cycles_terminate_and_deep_nesting_fails_closed(), include_edge_cases_absolute_paths_directories_case_and_the_depth_boundary() (+9 more)
+Cohesion: 0.14
+Nodes (22): a_bad_nested_include_fails_closed(), a_range_inside_a_requirements_file_is_rejected_because_it_cannot_be_pinned(), an_attached_short_r_option_on_the_command_line_is_scanned(), boolean_flags_never_swallow_the_package_after_them(), command_lines_with_missing_values_or_empty_arguments_do_not_panic(), every_include_spelling_is_followed(), flag_values_are_not_mistaken_for_packages(), include_cycles_terminate_and_deep_nesting_fails_closed() (+14 more)
 
 ### Community 19 - "SandboxRunner"
-Cohesion: 0.15
-Nodes (15): BaselineOverrideConfig, GyrseekConfig, NoopRunner, report_local_lockfile_entries(), scan_many_with_cache(), scan_targets(), scan_with_cache(), ScanTimer (+7 more)
+Cohesion: 0.14
+Nodes (14): LazyRunner, NoopRunner, report_bundled_lockfile_entries(), report_local_lockfile_entries(), scan_many_with_cache(), scan_targets(), scan_with_cache(), ScanTimer (+6 more)
 
 ### Community 20 - "npm/package.json"
 Cohesion: 0.15
@@ -374,13 +369,13 @@ Nodes (60): a_v_inside_a_prerelease_name_is_kept_and_only_a_leading_v_is_removed
 Cohesion: 0.08
 Nodes (23): domain_allowlist_does_not_filter_when_lookup_fails(), domain_allowlist_filters_resolved_domains_before_blocking(), domain_allowlist_normalization_matches_case_whitespace_and_trailing_dot(), domain_is_allowlisted(), fcrdns_accepts_hostname_that_forward_resolves_back_to_ip(), fcrdns_rejects_spoofed_ptr_that_does_not_forward_confirm(), fcrdns_rejects_when_no_ptr_record(), filter_allowlisted_new_connections() (+15 more)
 
-### Community 24 - "unescape_strace_string"
+### Community 24 - "extract_dns_map"
 Cohesion: 0.11
-Nodes (17): a_different_order_of_a_repeated_option_is_a_different_clone(), a_version_that_adds_a_risky_clone_option_is_new_behaviour(), clone_sigs(), extract_git_clone_signatures(), git_clone_argument(), git_clone_risky_long(), git_clone_signatures_name_the_repository_and_the_risky_options(), parse_execve_argvs() (+9 more)
+Nodes (19): dns_interceptor_end_to_end_with_realistic_strace_trace(), extract_dns_map(), extract_dns_map_connect_failure_ignored(), extract_dns_map_empty_trace(), extract_dns_map_ipv6_tcp_dns_response(), extract_dns_map_ipv6_udp_dns_response(), extract_dns_map_malformed_payload_skipped(), extract_dns_map_mixed_udp_and_tcp_dns() (+11 more)
 
 ### Community 25 - "rewrite_args_with_pinned_versions"
-Cohesion: 0.18
-Nodes (19): rewrite_args_with_pinned_versions, Exact-version pinning of forwarded command, args(), does_not_pin_npm_package_with_latest_sentinel(), does_not_pin_pip_package_with_latest_sentinel(), does_not_pin_unrelated_packages(), does_not_repin_npm_package_that_already_has_a_version(), empty_pins_is_a_noop() (+11 more)
+Cohesion: 0.17
+Nodes (20): a_config_file_named_like_a_flag_is_still_the_config_value(), no_import_scan_is_consumed_wherever_it_appears(), args(), does_not_pin_npm_package_with_latest_sentinel(), does_not_pin_pip_package_with_latest_sentinel(), does_not_pin_unrelated_packages(), does_not_repin_npm_package_that_already_has_a_version(), empty_pins_is_a_noop() (+12 more)
 
 ### Community 26 - "Custom scanner images"
 Cohesion: 0.20
@@ -391,8 +386,8 @@ Cohesion: 0.12
 Nodes (16): 10. Unbounded Consumption (unbounded-consumption), 1. Prompt Injection (prompt-injection), 2. Sensitive Information Disclosure (sensitive-disclosure), 3. Supply Chain (supply-chain), 4. Data and Model Poisoning (data-poisoning), 5. Improper Output Handling (output-handling), 6. Excessive Agency (excessive-agency), 7. System Prompt Leakage (system-prompt-leakage) (+8 more)
 
 ### Community 28 - "parsing.rs"
-Cohesion: 0.06
-Nodes (50): a_reported_command_keeps_a_url_that_carries_no_secret(), every_uncomparable_spec_kind_is_refused_and_named(), freeze_uv_sync(), INPUTS, LOCAL_ENTRIES, LOCKFILE_ONLY_FLAGS, MAX_REQUIREMENTS_DEPTH, npm_flags_are_not_packages_and_the_command_decides_what_is_scanned() (+42 more)
+Cohesion: 0.05
+Nodes (65): BUNDLED_ENTRIES, classify_requirement(), direct_references_and_urls_are_rejected(), every_uncomparable_spec_kind_is_refused_and_named(), exact(), exact_requirements_are_accepted_in_every_form(), freeze_uv_sync(), INPUTS (+57 more)
 
 ### Community 29 - "index_redirect_tests.rs"
 Cohesion: 0.30
@@ -407,8 +402,8 @@ Cohesion: 0.34
 Nodes (18): DOCKER_CONFIG, expect_mirror_used(), expect_refused(), expect_refused_host(), expect_tampered_hash_refused(), fail(), gyrseek(), HOME (+10 more)
 
 ### Community 32 - "gyrseek"
-Cohesion: 0.17
-Nodes (11): Behavior Reference, gyrseek, Introduction, Just Recipes, License, Package Related Supply Chain Attack Detection Coverage, Project Layout & Docs, Supported Commands (+3 more)
+Cohesion: 0.14
+Nodes (13): rewrite_args_with_pinned_versions, Behavior Reference, gyrseek, Introduction, Just Recipes, License, Package Related Supply Chain Attack Detection Coverage, Project Layout & Docs (+5 more)
 
 ### Community 33 - "Prevent Insecure Deserialization"
 Cohesion: 0.13
@@ -419,8 +414,8 @@ Cohesion: 0.13
 Nodes (14): Acknowledgments, Capabilities, Creating Custom Rules, Example Prompts, For End Users, Quick Reference, Resources, Rule Creation Workflow (+6 more)
 
 ### Community 35 - "npm_lockfile_tests.rs"
-Cohesion: 0.18
-Nodes (22): a_flag_that_turns_the_lockfile_off_is_refused_before_anything_is_scanned(), a_lockfile_entry_that_is_not_from_the_npm_registry_fails_closed(), an_exempt_package_lets_an_old_v1_lockfile_with_a_git_source_be_scanned(), both_npm_lockfiles_are_scanned_because_npm_versions_pick_different_ones(), dist_tags_and_aliases_on_the_command_line_still_exit_1(), empty_or_unparseable_lockfiles_fail_closed_instead_of_scanning_nothing(), flags_around_exact_specs_do_not_change_what_is_scanned(), local_lockfile_entries_are_named_as_not_compared() (+14 more)
+Cohesion: 0.19
+Nodes (23): a_flag_that_turns_the_lockfile_off_is_refused_before_anything_is_scanned(), a_lockfile_entry_that_is_not_from_the_npm_registry_fails_closed(), an_exempt_package_lets_an_old_v1_lockfile_with_a_git_source_be_scanned(), both_npm_lockfiles_are_scanned_because_npm_versions_pick_different_ones(), bundled_dependencies_are_explained_and_only_when_there_are_some(), dist_tags_and_aliases_on_the_command_line_still_exit_1(), empty_or_unparseable_lockfiles_fail_closed_instead_of_scanning_nothing(), flags_around_exact_specs_do_not_change_what_is_scanned() (+15 more)
 
 ### Community 36 - "env"
 Cohesion: 0.22
@@ -446,13 +441,13 @@ Nodes (13): Acknowledgments, Categories (10 Total), Creating a New Rule, Critica
 Cohesion: 0.40
 Nodes (5): CLI Arguments, Config keys, Config loading behavior, Configuration, Example config
 
-### Community 42 - "extract_sensitive_file_reads"
-Cohesion: 0.14
-Nodes (14): extract_first_arg_fd(), extract_sensitive_file_reads(), is_sensitive_file_read(), lexical_clean_path(), parse_syscall_return(), test_appsec_evasion_bypasses(), test_appsec_evasion_exhaustive_variants(), test_extract_sensitive_file_reads() (+6 more)
+### Community 42 - "select_effective_baselines"
+Cohesion: 0.12
+Nodes (17): baseline_count_limits_fetched_baselines_without_overrides(), baseline_count_zero_does_not_fail_closed(), baseline_count_zero_returns_no_effective_baselines(), baseline_count_zero_with_override_equal_to_current_returns_empty(), BaselineOverrides, both_override_slots_none_falls_through_to_fetched_baselines(), both_overrides_equal_to_current_skipped_and_filled_from_fetched(), duplicate_override_versions_are_deduped_and_truncated() (+9 more)
 
 ### Community 43 - "lock_verify.rs"
-Cohesion: 0.14
-Nodes (39): a_lock_entry_without_a_hash_is_refused(), a_locked_hash_the_registry_does_not_publish_is_refused(), a_pylock_entry_without_a_version_is_read_from_its_file_names_or_as_latest(), a_python_file_without_a_hash_is_refused(), a_requirements_hash_the_registry_does_not_publish_is_refused_without_a_mirror_too(), a_requirements_line_without_a_hash_is_refused_only_with_a_trusted_mirror(), add_py_file(), an_old_sha1_integrity_matches_the_registry_shasum() (+31 more)
+Cohesion: 0.15
+Nodes (38): a_lock_entry_without_a_hash_is_refused(), a_locked_hash_the_registry_does_not_publish_is_refused(), a_pylock_entry_without_a_version_is_read_from_its_file_names_or_as_latest(), a_python_file_without_a_hash_is_refused(), a_requirements_hash_the_registry_does_not_publish_is_refused_without_a_mirror_too(), a_requirements_line_without_a_hash_is_refused_only_with_a_trusted_mirror(), add_py_file(), an_old_sha1_integrity_matches_the_registry_shasum() (+30 more)
 
 ### Community 44 - "General Best Practices for Avoiding Race Conditions"
 Cohesion: 0.15
@@ -467,12 +462,12 @@ Cohesion: 0.29
 Nodes (15): a_blank_trace_fails_closed_with_the_strace_error(), a_blank_trace_fails_the_batch_because_strace_does_not_work(), a_probe_that_filled_the_trace_tmpfs_is_blocked_alone(), a_probe_with_no_trace_file_is_left_out_and_named_and_nothing_is_re_run(), a_timed_out_probe_is_omitted_and_never_re_run(), an_exit_code_file_marks_only_that_probe_as_a_failed_install(), collect_probe_traces(), collects_each_probes_trace_in_order_and_appends_the_artifact_inventory() (+7 more)
 
 ### Community 47 - "load_policy_config"
-Cohesion: 0.11
-Nodes (24): AllowlistEntry, Global, PerPackage, load_policy_config(), missing_default_config_returns_empty_allowlist(), missing_explicit_config_fails_closed(), option_zero_to_none(), option_zero_to_none_direct() (+16 more)
+Cohesion: 0.10
+Nodes (26): AllowlistEntry, Global, PerPackage, BaselineOverrideConfig, GyrseekConfig, load_policy_config(), missing_default_config_returns_empty_allowlist(), missing_explicit_config_fails_closed() (+18 more)
 
 ### Community 48 - "build_docker_run_args"
-Cohesion: 0.11
-Nodes (20): a_node_package_is_loaded_after_it_is_installed(), a_pnpm_package_is_loaded_after_it_is_installed(), a_python_package_is_loaded_after_it_is_installed(), an_install_can_run_a_binary_from_work_and_extract_a_large_wheel_into_tmp(), build_docker_run_args(), custom_scanner_images_are_named_in_the_description(), docker_args_adds_seccomp_profile_by_default(), docker_args_disables_seccomp_when_danger_flag_true() (+12 more)
+Cohesion: 0.10
+Nodes (22): an_install_can_run_a_binary_from_work_and_extract_a_large_wheel_into_tmp(), announce_apparmor_status(), apparmor_disabled_wont_call_apparmor_parser(), apparmor_env_var_default_false(), build_docker_run_args(), custom_scanner_images_are_named_in_the_description(), docker_apparmor_enabled_from_env(), docker_apparmor_profile_name() (+14 more)
 
 ### Community 49 - "deb_metadata"
 Cohesion: 0.40
@@ -503,8 +498,8 @@ Cohesion: 0.18
 Nodes (11): External CodeRabbit review migration, Completed, Detection & Analysis, Hardening & Infrastructure, Hardening & Infrastructure, Long Term, Mid Term, Near Term (+3 more)
 
 ### Community 56 - "LockSource"
-Cohesion: 0.18
-Nodes (25): lock_url_source(), LockSource, Local, LocalRoot, Registry, Remote, normalize_python_name(), parse_lock_toml() (+17 more)
+Cohesion: 0.17
+Nodes (26): pylock_entry_version(), lock_url_source(), LockSource, Local, LocalRoot, Registry, Remote, normalize_python_name() (+18 more)
 
 ### Community 57 - "pnpm/package.json"
 Cohesion: 0.24
@@ -530,9 +525,9 @@ Nodes (10): Categories, Code Security Guidelines, Critical Impact, High Impact, 
 Cohesion: 0.18
 Nodes (10): Categories, Critical Impact, High Impact, How to Use This Skill, Key Principles, LLM Security Guidelines (OWASP Top 10 for LLM 2025), Quick Reference, References (+2 more)
 
-### Community 63 - "classify_inventory_lines"
-Cohesion: 0.10
-Nodes (20): a_file_outside_work_is_a_dropped_file_and_one_inside_is_not(), artifact_delimiter_pipe_in_path_is_not_injected(), artifact_findings_empty_for_clean_install(), classify_inventory_benign_pth(), classify_inventory_binary_elf(), classify_inventory_empty_input(), classify_inventory_large_file(), classify_inventory_lines() (+12 more)
+### Community 63 - "check_import"
+Cohesion: 0.14
+Nodes (16): add_block_reason(), artifact_findings_empty_for_clean_install(), check_import(), extract_artifact_findings(), extracts_artifact_findings_empty_when_no_delimiter(), extracts_artifact_findings_skips_blank_lines(), extracts_artifact_findings_when_delimiter_present(), failure_tails() (+8 more)
 
 ### Community 64 - "Network Behavior Detection"
 Cohesion: 0.22
@@ -659,8 +654,8 @@ Cohesion: 0.25
 Nodes (8): Agent Portability Symlinks, Agents Memory and Workflow, graphify, Mandatory Post-Change Policy, Mandatory Pre-Session Setup, Purpose, Quick Post-Change Checklist, Repository Memory
 
 ### Community 96 - "AGENTS.md repository memory"
-Cohesion: 0.29
-Nodes (7): AGENTS.md repository memory, CI workflow (ci.yml), Findings docs (open, fixed, wont-fix), graphify workflow rules, Mandatory post-change policy, Agent skills (ponytail, interrogation, code-security), Test strategy (inline tests plus binary-spawning integration tests)
+Cohesion: 0.20
+Nodes (8): AGENTS.md repository memory, CI workflow (ci.yml), Findings docs (open, fixed, wont-fix), graphify workflow rules, Mandatory post-change policy, Agent skills (ponytail, interrogation, code-security), Test strategy (inline tests plus binary-spawning integration tests), main()
 
 ### Community 97 - "Prevent Command Injection"
 Cohesion: 0.29
@@ -682,9 +677,9 @@ Nodes (6): 1. External AI Code Review, 2. Sandbox Syscall Permissiveness, 3. CI/
 Cohesion: 0.29
 Nodes (7): Step 1: Baseline sanity (no custom seccomp/apparmor), Step 2: Validate seccomp profile syntax, Step 3: Smoke test ptrace with network access, Step 4: Run gyrseek e2e with seccomp, Step 5: AppArmor validation (Linux hosts), Step 5a: Troubleshooting, Validation checklist
 
-### Community 102 - "required_programs_step"
-Cohesion: 0.18
-Nodes (13): a_scanner_image_is_checked_for_the_programs_the_probes_need(), a_scanner_image_that_cannot_create_the_unprivileged_user_fails_the_batch(), image_setup_steps(), probe_installer(), required_programs_step(), scanner_image_var(), scanner_user_setup_steps(), the_program_check_does_not_ask_for_a_manager_the_probes_never_run() (+5 more)
+### Community 102 - "extract_connection_ips"
+Cohesion: 0.17
+Nodes (13): extract_connection_ips(), extract_connection_ips_captures_ipv4(), extract_connection_ips_captures_ipv6_inet_pton(), extract_connection_ips_collapses_ipv4_mapped_ipv6(), extract_connection_ips_drops_loopback_link_local_and_private(), extract_connection_ips_handles_mixed_v4_and_v6(), extract_connection_ips_keeps_cloud_metadata_endpoint(), extract_connection_ips_keeps_public_ipv4_mapped_ipv6_as_ipv4() (+5 more)
 
 ### Community 103 - "How It Works"
 Cohesion: 0.40
@@ -722,9 +717,9 @@ Nodes (3): active_test_env_vars_none_set_returns_empty(), env_lock(), EnvVarGuar
 Cohesion: 0.29
 Nodes (7): Basic Matching, Deep Matching, Metavariable Filters, Metavariables, Negation, Pattern Operators, Scope Operators
 
-### Community 113 - "ProbeTrace"
-Cohesion: 0.13
-Nodes (15): append_inventory(), collect_probe_traces_expecting(), container_name(), DockerRunner, import_missing_message(), install_failure_output_is_read_from_the_end_of_a_huge_log(), probe_chunks(), ProbeTrace (+7 more)
+### Community 113 - "trace_one_container"
+Cohesion: 0.11
+Nodes (19): a_byte_suffix_is_not_an_acceptable_configured_size(), an_unparsable_size_leaves_the_trace_limit_alone(), an_unusable_memory_limit_falls_back_with_a_warning_instead_of_reaching_docker(), cap_trace_limit_to_memory(), container_name(), DockerRunner, is_valid_size(), parse_bool_env() (+11 more)
 
 ### Community 114 - ".yamllint.yaml"
 Cohesion: 0.33
@@ -750,9 +745,13 @@ Nodes (7): Command Injection, Common Patterns by Vulnerability, Dangerous Functi
 Cohesion: 0.40
 Nodes (5): CLI Arguments, Config keys, Config loading behavior, Configuration, Example config
 
-### Community 121 - "classify_requirement"
-Cohesion: 0.18
-Nodes (13): classify_requirement(), direct_references_and_urls_are_rejected(), exact(), exact_requirements_are_accepted_in_every_form(), is_plain_version(), malformed_requirements_fail_closed_instead_of_being_guessed(), non_requirement_lines_are_skipped(), parse_exact_requirement() (+5 more)
+### Community 121 - "required_programs_step"
+Cohesion: 0.24
+Nodes (10): a_scanner_image_that_cannot_create_the_unprivileged_user_fails_the_batch(), probe_installer(), required_programs_step(), scanner_image_var(), scanner_user_setup_steps(), the_program_check_does_not_ask_for_a_manager_the_probes_never_run(), the_program_check_is_single_quote_free_so_the_shell_can_wrap_it(), the_program_check_names_the_image_variable_of_that_manager() (+2 more)
+
+### Community 122 - "take_flag"
+Cohesion: 0.50
+Nodes (4): no_sandbox_flag_is_consumed_wherever_it_appears(), take_allow_run_flag(), take_flag(), take_no_sandbox_flag()
 
 ### Community 123 - "code-injection.md"
 Cohesion: 0.50
@@ -778,21 +777,13 @@ Nodes (5): Configuration, Platform note, Profile behavior, Seccomp, Status outpu
 Cohesion: 0.22
 Nodes (17): a_missing_requirements_file_fails_closed_for_every_spelling(), a_range_inside_a_requirements_file_still_exits_1(), an_attached_r_option_and_unpinned_file_lines_are_not_missed(), an_empty_requirements_file_fails_closed_instead_of_scanning_nothing(), direct_references_are_not_scanned_as_if_they_were_registry_packages(), install_with_no_package_names_fails_closed(), packages_in_an_included_requirements_file_are_scanned(), poetry_add_scans_every_named_package() (+9 more)
 
-### Community 130 - "has_only_non_registry_npm_specs"
-Cohesion: 0.19
-Nodes (16): has_only_non_registry_npm_specs(), is_lockfile_only_command(), is_non_registry_npm_spec(), is_npm_family_manager(), is_npm_family_package_command(), lockfile_only_flag_value_edge_cases_always_err_towards_scanning(), lockfile_only_uses_the_effective_value_of_the_flag(), npm_add_is_not_treated_as_supported_command() (+8 more)
-
 ### Community 131 - "steps"
 Cohesion: 0.40
 Nodes (5): linux-docker-apparmor-seccomp-npm-test, name, runs-on, steps, timeout-minutes
 
-### Community 132 - "new_artifact_findings_vs_baseline"
-Cohesion: 0.18
-Nodes (11): a_dropped_file_is_compared_by_path_whatever_its_size(), a_hash_or_version_in_a_vendored_file_name_does_not_make_the_file_new(), a_new_or_different_executable_is_still_new(), artifact_allowlist_does_not_leak_across_packages(), artifact_allowlist_matches_exact_finding_and_prefix(), artifact_key(), filter_allowlisted_artifact_findings(), new_artifact_findings_vs_baseline() (+3 more)
-
 ### Community 133 - "read_frames"
-Cohesion: 0.19
-Nodes (13): a_frame_that_cannot_be_trusted_is_an_error_not_a_partial_trace(), base64_decode(), base64_decoding_matches_the_standard_alphabet_and_rejects_anything_else(), frame(), frames_from_the_container_become_files_and_everything_else_is_ignored(), is_probe_file_name(), LineRead, End (+5 more)
+Cohesion: 0.17
+Nodes (14): a_frame_that_cannot_be_trusted_is_an_error_not_a_partial_trace(), base64_decode(), base64_decoding_matches_the_standard_alphabet_and_rejects_anything_else(), frame(), frames_from_the_container_become_files_and_everything_else_is_ignored(), is_probe_file_name(), LineRead, End (+6 more)
 
 ### Community 134 - "Security Policy"
 Cohesion: 0.40
@@ -801,10 +792,6 @@ Nodes (5): No warranty, Reporting a vulnerability in gyrseek, Scope, Security Po
 ### Community 135 - "Releasing gyrseek"
 Cohesion: 0.22
 Nodes (9): 1. Prepare the change, 2. Check it locally, 3. Open the pull request, 4. Review, then merge, 5. Tag and publish, 6. Verify the release, 7. Follow-ups, in this order, Releasing gyrseek (+1 more)
-
-### Community 136 - "cli_burst_exit_tests.rs"
-Cohesion: 0.23
-Nodes (10): a_blocked_scan_installs_nothing_even_with_the_opt_in(), exits_with_code_1_and_rejects_versions_newer_than_72_hours_by_default(), exits_with_code_1_and_uses_configured_release_burst_window_hours(), exits_with_code_1_and_warning_when_release_burst_threshold_triggers(), exits_with_code_1_when_minimum_release_age_package_is_not_met(), minimum_release_age_package_runs_before_burst_threshold(), new_package_exemptions_list_format_rejected_with_hard_error(), new_package_exemptions_map_format_loaded_successfully() (+2 more)
 
 ### Community 137 - "run"
 Cohesion: 0.18
@@ -835,8 +822,8 @@ Cohesion: 0.12
 Nodes (16): name, permissions, runs-on, timeout-minutes, concurrency, cancel-in-progress, group, env (+8 more)
 
 ### Community 184 - "parse_npm_lock"
-Cohesion: 0.10
-Nodes (40): a_download_must_be_the_file_of_the_package_it_is_listed_under(), a_local_artifact_stays_excluded_when_the_entry_names_an_index(), a_pylock_entry_without_a_version_takes_it_from_its_files(), every_parser_names_the_local_entries_it_leaves_out(), exempt(), internal_package_exemptions_let_a_private_registry_package_through(), lockfile_entries_from_anywhere_but_the_npm_registry_fail_closed(), lockfile_entries_with_missing_or_odd_fields_are_handled() (+32 more)
+Cohesion: 0.08
+Nodes (48): a_download_must_be_the_file_of_the_package_it_is_listed_under(), a_local_artifact_stays_excluded_when_the_entry_names_an_index(), a_pylock_entry_without_a_version_takes_it_from_its_files(), a_reported_command_keeps_a_url_that_carries_no_secret(), bundled_dependencies_are_named_with_the_package_that_carries_them(), bundled_lockfile_entries(), every_parser_names_the_local_entries_it_leaves_out(), exempt() (+40 more)
 
 ### Community 185 - "Decision Model"
 Cohesion: 0.29
@@ -849,10 +836,6 @@ Nodes (5): on, pull_request, push, workflow_dispatch, branches
 ### Community 188 - "Step 6: Validate and Test"
 Cohesion: 0.33
 Nodes (6): Debug Failures, Debug Taint Rules, Expected Output, Run Tests, Step 6: Validate and Test, Validate YAML Syntax
-
-### Community 189 - "size_to_bytes"
-Cohesion: 0.25
-Nodes (11): a_byte_suffix_is_not_an_acceptable_configured_size(), an_unparsable_size_leaves_the_trace_limit_alone(), an_unusable_memory_limit_falls_back_with_a_warning_instead_of_reaching_docker(), cap_trace_limit_to_memory(), is_valid_size(), sandbox_mem_limit(), sandbox_trace_limit(), size_to_bytes() (+3 more)
 
 ### Community 190 - "Step 4: Choose Pattern Operators"
 Cohesion: 0.40
@@ -915,32 +898,20 @@ Cohesion: 0.20
 Nodes (9): concurrency, cancel-in-progress, group, env, CARGO_DEB_VERSION, RUST_VERSION, jobs, name (+1 more)
 
 ### Community 207 - "build_matrix_script_with"
-Cohesion: 0.10
-Nodes (29): a_missing_or_failing_interpreter_stops_the_script_instead_of_leaving_an_empty_inventory(), a_scanner_image_without_a_working_interpreter_fails_the_scan_with_a_message(), artifact_scan_steps(), artifact_scan_steps_inventory_all_files(), artifact_scan_steps_output_to_correct_log(), build_artifact_scan_steps(), build_matrix_script_core(), build_matrix_script_with() (+21 more)
+Cohesion: 0.09
+Nodes (31): a_missing_or_failing_interpreter_stops_the_script_instead_of_leaving_an_empty_inventory(), a_scanner_image_is_checked_for_the_programs_the_probes_need(), a_scanner_image_without_a_working_interpreter_fails_the_scan_with_a_message(), artifact_scan_steps(), artifact_scan_steps_inventory_all_files(), artifact_scan_steps_output_to_correct_log(), build_artifact_scan_steps(), build_matrix_script_core() (+23 more)
 
-### Community 208 - "load_yaml"
-Cohesion: 0.29
-Nodes (7): a_zero_import_timeout_falls_back_to_300_rather_than_disabling_it(), allow_run_is_off_unless_the_config_asks_for_it(), import_allowlists_are_read_separately_from_the_install_ones(), import_allowlists_reject_the_same_things_the_install_ones_do(), import_scanning_can_be_switched_off_and_given_its_own_timeout(), import_scanning_is_on_by_default_with_the_install_timeout(), load_yaml()
+### Community 208 - "extract_sensitive_file_reads"
+Cohesion: 0.14
+Nodes (14): extract_first_arg_fd(), extract_sensitive_file_reads(), is_sensitive_file_read(), lexical_clean_path(), parse_syscall_return(), test_appsec_evasion_bypasses(), test_appsec_evasion_exhaustive_variants(), test_extract_sensitive_file_reads() (+6 more)
 
 ### Community 210 - "malicious.sh"
 Cohesion: 0.40
 Nodes (4): DOCKER_CONFIG, fail(), HOME, malicious.sh script
 
 ### Community 211 - "sandbox_startup_exit_tests.rs"
-Cohesion: 0.36
+Cohesion: 0.43
 Nodes (6): docker_daemon_not_running_exits_1_with_a_hint(), docker_not_installed_exits_1(), fake_exe(), gyrseek_sandbox_env_var_is_ignored(), run_gyrseek(), unscanned_passthrough_does_not_initialize_the_sandbox()
-
-### Community 212 - "read_input"
-Cohesion: 0.20
-Nodes (10): a_file_that_appears_after_the_scan_is_detected(), a_lockfile_edited_after_it_was_read_is_detected_before_forwarding(), changed_inputs(), every_file_the_scan_reads_is_tracked(), parse_requirements_packages_from_content(), parses_requirements_packages_for_uv_pip_sync(), read_input(), read_requirements_file() (+2 more)
-
-### Community 213 - "docker_apparmor_profile_name"
-Cohesion: 0.15
-Nodes (14): announce_apparmor_status(), announce_seccomp_status(), apparmor_disabled_wont_call_apparmor_parser(), apparmor_env_var_default_false(), build_runner_from_env(), docker_apparmor_enabled_from_env(), docker_apparmor_profile_name(), docker_daemon_error_message() (+6 more)
-
-### Community 214 - "parse_global_options"
-Cohesion: 0.33
-Nodes (6): config_equals_form_preserves_equals_in_path(), config_path_starting_with_dash_is_accepted(), danger_disable_seccomp_parsing_edge_cases(), keeps_args_untouched_when_no_global_options_present(), parse_global_options(), parses_global_config_flag_and_strips_it_from_manager_args()
 
 ### Community 215 - "release"
 Cohesion: 0.20
@@ -978,37 +949,45 @@ Nodes (13): patterns, prefix, default-days, actions, interval, updates, commit-m
 Cohesion: 0.40
 Nodes (5): macos-build-and-test, name, runs-on, steps, timeout-minutes
 
-### Community 224 - ".probe"
-Cohesion: 0.29
-Nodes (7): HostRunner, is_timeout_exit(), npm_family_install_dir_flag(), npm_family_install_subcommand(), probe_timeout_message(), timeout_exit_codes_cover_term_and_kill_only(), timeout_message_names_the_probe_and_the_setting()
-
 ### Community 225 - "forward_fail_closed_tests.rs"
-Cohesion: 0.27
+Cohesion: 0.24
 Nodes (9): forward_args, forward_original_command, forward_pinned_command, fake_binary(), forwarding_a_missing_host_binary_fails_closed(), test: missing host binary fails closed, forwarding_preserves_host_success_exit_status(), forwarding_propagates_host_nonzero_exit_status() (+1 more)
 
+### Community 227 - "ProbeTrace"
+Cohesion: 0.08
+Nodes (26): a_node_package_is_loaded_after_it_is_installed(), a_pnpm_package_is_loaded_after_it_is_installed(), a_python_package_is_loaded_after_it_is_installed(), append_inventory(), collect_probe_traces_expecting(), HostRunner, import_in_the_sandbox(), import_missing_message() (+18 more)
+
+### Community 229 - "load_yaml"
+Cohesion: 0.11
+Nodes (14): a_zero_import_timeout_falls_back_to_300_rather_than_disabling_it(), allow_run_is_off_unless_the_config_asks_for_it(), config_equals_form_preserves_equals_in_path(), config_path_starting_with_dash_is_accepted(), danger_disable_seccomp_parsing_edge_cases(), deserialize_new_package_exemptions(), import_allowlists_are_read_separately_from_the_install_ones(), import_allowlists_reject_the_same_things_the_install_ones_do() (+6 more)
+
+### Community 230 - "pnpm_routing_tests.rs"
+Cohesion: 0.60
+Nodes (4): pnpm_add_only_non_registry_specs_is_refused_without_scanning_package_json(), pnpm_add_reaches_scan_branch(), pnpm_command(), pnpm_install_scans_the_lockfile_not_package_json()
+
 ### Community 231 - "fs"
-Cohesion: 0.26
-Nodes (8): a_lockfile_hash_the_public_registry_does_not_publish_is_refused_before_the_scan(), LODASH_INTEGRITY, run_with_integrity(), the_real_lockfile_hash_passes_the_check(), pnpm_add_only_non_registry_specs_is_refused_without_scanning_package_json(), pnpm_add_reaches_scan_branch(), pnpm_command(), pnpm_install_scans_the_lockfile_not_package_json()
+Cohesion: 0.47
+Nodes (4): a_lockfile_hash_the_public_registry_does_not_publish_is_refused_before_the_scan(), LODASH_INTEGRITY, run_with_integrity(), the_real_lockfile_hash_passes_the_check()
 
 ## Knowledge Gaps
-- **71 isolated node(s):** `Install`, `Import`, `DOCKER_CONFIG`, `HOME`, `Exact` (+66 more)
+- **72 isolated node(s):** `Import`, `Install`, `End`, `Line`, `TooLong` (+67 more)
   These have ≤1 connection - possible missing edges or undocumented components. (Counts symbols only; 999 node(s) total have ≤1 connection when file, concept and rationale nodes are included.)
 - **51 thin communities (<3 nodes) omitted from report** — run `graphify query` to explore isolated nodes.
 
 ## Suggested Questions
 _Questions this graph is uniquely positioned to answer:_
 
-- **Why does `gyrseek` connect `gyrseek` to `Network Behavior Detection`, `DOCKER_SECURITY.md`, `How It Works`, `Prebuilt Scanner Images`, `Usage`, `Sandbox Modes`, `Process-Execution Behavior Detection`, `Configuration`, `rewrite_args_with_pinned_versions`, `Quick Start`?**
-  _High betweenness centrality (0.059) - this node is a cross-community bridge._
+- **Why does `gyrseek` connect `gyrseek` to `Network Behavior Detection`, `DOCKER_SECURITY.md`, `How It Works`, `Prebuilt Scanner Images`, `Usage`, `Sandbox Modes`, `Process-Execution Behavior Detection`, `Configuration`, `Quick Start`?**
+  _High betweenness centrality (0.064) - this node is a cross-community bridge._
 - **Are the 13 inferred relationships involving `load()` (e.g. with `baseline_count_zero_falls_back_to_default_two()` and `minimum_release_age_package_zero_disables_policy()`) actually correct?**
   _`load()` has 13 INFERRED edges - model-reasoned connections that need verification._
-- **What connects `Install`, `Import`, `DOCKER_CONFIG` to the rest of the system?**
-  _71 weakly-connected nodes found - possible documentation gaps or missing edges._
-- **Should `extract_dns_map` be split into smaller, more focused modules?**
-  _Cohesion score 0.10526315789473684 - nodes in this community are weakly interconnected._
-- **Why does `run()` connect `run` to `gyrseek`, `forward_fail_closed_tests.rs`, `has_only_non_registry_npm_specs`, `Bun Execution Detection & Exemptions`, `strings`, `lock_routing_tests.rs`, `load_policy_config`, `SandboxRunner`, `index_settings.rs`, `.new`, `parse_global_options`, `parse_npm_lock`, `runtime_image.rs`, `docker_apparmor_profile_name`, `parsing.rs`?**
-  _High betweenness centrality (0.034) - this node is a cross-community bridge._
+- **What connects `Import`, `Install`, `End` to the rest of the system?**
+  _72 weakly-connected nodes found - possible documentation gaps or missing edges._
+- **Should `unescape_strace_string` be split into smaller, more focused modules?**
+  _Cohesion score 0.1111111111111111 - nodes in this community are weakly interconnected._
+- **Why does `run()` connect `run` to `gyrseek`, `forward_fail_closed_tests.rs`, `AGENTS.md repository memory`, `sandbox.rs`, `Bun Execution Detection & Exemptions`, `load_yaml`, `strings`, `lock_routing_tests.rs`, `load_policy_config`, `SandboxRunner`, `.new`, `runtime_image.rs`, `parse_npm_lock`, `take_flag`, `parsing.rs`?**
+  _High betweenness centrality (0.049) - this node is a cross-community bridge._
 - **Are the 13 inferred relationships involving `run()` (e.g. with `Fail-closed policy` and `shell_command_line()`) actually correct?**
   _`run()` has 13 INFERRED edges - model-reasoned connections that need verification._
 - **Should `check_phase` be split into smaller, more focused modules?**
-  _Cohesion score 0.06477732793522267 - nodes in this community are weakly interconnected._
+  _Cohesion score 0.07311827956989247 - nodes in this community are weakly interconnected._
