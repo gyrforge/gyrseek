@@ -1159,6 +1159,7 @@ fn trace_sandbox_install_matrix(
 fn install_failed_message(
     manager: &str,
     package: &str,
+    candidate: &str,
     failures: &[(String, InstallFailure)],
     sandbox: Option<&str>,
 ) -> String {
@@ -1177,10 +1178,25 @@ fn install_failed_message(
         .map(|(v, f)| format!("{v} (exit code {})", f.exit_code))
         .collect::<Vec<_>>()
         .join(", ");
+    // Only baselines failed: the version the operator asked for installed cleanly, and the ones
+    // that did not are versions gyrseek chose from the package's history. Telling them to "run the
+    // same install and resolve the error" would send them after a release they never asked for —
+    // often an old or malformed one that cannot be fixed at all — so name the settings that
+    // exclude it instead.
+    let baselines_only = !failures.is_empty() && failures.iter().all(|(v, _)| v != candidate);
+    let to_fix = if baselines_only {
+        format!(
+            "Your own target, {candidate}, installed cleanly. The version(s) above are baselines gyrseek picked from this package's published history to compare against, so there may be nothing for you to fix in them — an old or withdrawn release can simply be uninstallable now.\n\
+To proceed: pick baselines that do install, with `baseline_overrides` for this package in gyrseek.yaml, or raise `min_baseline_age_hours` so the version is not eligible (see docs/CONFIGURATION.md). gyrseek blocks rather than comparing against a version it could not install, because a baseline that did not run is not evidence of anything."
+        )
+    } else {
+        "To fix: run the same install on its own, resolve the error, and run gyrseek again."
+            .to_string()
+    };
     let mut msg = format!(
         "❌ [gyrseek] install_failed: the sandbox install of '{package}' failed for {versions}.\n\
 This is not a gyrseek error. It is an error from your package manager ({manager}) while installing or resolving dependencies for this package. gyrseek cannot observe or vouch for a package that does not install, so it blocked it.\n\
-To fix: run the same install on its own, resolve the error, and run gyrseek again.\n\
+{to_fix}\n\
 The default sandbox image is a locked-down Linux container with its own Python/Node and no compiler, and its `/tmp` is mounted `noexec`, so a package that must be built from source (no prebuilt wheel) can fail there, and a build that runs a program from `/tmp` fails there even when a compiler is present, although it installs on your machine. A custom image may differ. If the error below looks like that, point {image_var} at an image that matches your project, or set `python_version`/`node_version` to a release that has prebuilt binaries."
     );
     if let Some(sandbox) = sandbox {
@@ -2945,7 +2961,7 @@ pub(crate) async fn scan_packages_versions(
         }
     };
 
-    for plan in plans {
+    for mut plan in plans {
         let key = format!("{}|{}", plan.package, plan.target_version);
         let resolved_version = plan.current.clone();
         let blocked = |results: &mut HashMap<String, ScanReport>, key: String, reason: &str| {
@@ -2974,6 +2990,19 @@ pub(crate) async fn scan_packages_versions(
             .iter()
             .map(|f| (plan.current.clone(), f.clone()))
             .collect();
+        // A baseline whose install failed is not a baseline: it is named in the failure below, but
+        // it is neither compared against nor listed as something the candidate was compared with.
+        // Dropped here, before `baseline_imports` borrows the list (FIXED #532).
+        for v in plan.baselines.clone() {
+            if let Some(found) = traces_by_probe.get(&(plan.package.clone(), v.clone()))
+                && let Some(f) = &found.install_failure
+            {
+                install_failures.push((v, f.clone()));
+            }
+        }
+        plan.baselines
+            .retain(|v| !install_failures.iter().any(|(failed, _)| failed == v));
+
         let mut baseline = TraceSignals::default();
         let mut baseline_imports: Vec<(&str, Option<&ImportSignals>)> = Vec::new();
         let mut missing = false;
@@ -2984,9 +3013,6 @@ pub(crate) async fn scan_packages_versions(
                 Some(found) => {
                     baseline.absorb(found);
                     baseline_imports.push((v.as_str(), found.import.as_deref()));
-                    if let Some(f) = &found.install_failure {
-                        install_failures.push((v.clone(), f.clone()));
-                    }
                 }
                 None => {
                     println!(
@@ -2998,24 +3024,26 @@ pub(crate) async fn scan_packages_versions(
             }
         }
 
-        // A failed install blocks the package. When only the candidate failed, its trace is
-        // still compared with the complete baselines so anything it did before failing (a
-        // new program, a credential read) is reported too. A failed baseline leaves nothing
-        // trustworthy to compare against, so the package is blocked on that alone.
-        let baseline_failed = install_failures.iter().any(|(v, _)| *v != plan.current);
-        let candidate_failed_alone = !install_failures.is_empty() && !baseline_failed;
+        // A failed install blocks the package, and the candidate's trace is still compared with
+        // whatever clean baselines remain, so anything it did before failing (a new program, a
+        // credential read) is reported next to the failure. A baseline that failed is simply not
+        // one — it is excluded above rather than compared against — and only when none is left is
+        // there nothing to compare, which is the one case that blocks on the failure alone
+        // (FIXED #532). The verdict never softens: the package stays blocked either way, so this
+        // adds diagnosis, not permission.
         if !install_failures.is_empty() {
             println!(
                 "{}",
                 install_failed_message(
                     manager,
                     &plan.package,
+                    &plan.current,
                     &install_failures,
                     runner.sandbox_description(manager).as_deref(),
                 )
             );
             blocked(&mut results, key.clone(), "install_failed");
-            if !candidate_failed_alone {
+            if plan.baselines.is_empty() {
                 continue;
             }
         }
@@ -3027,7 +3055,7 @@ pub(crate) async fn scan_packages_versions(
 
         if plan.new_package_exempt
             && plan.baselines.len() < plan.baseline_threshold
-            && !candidate_failed_alone
+            && install_failures.is_empty()
         {
             // The exemption skips the anomaly checks. A load that timed out or failed where a
             // baseline loaded cleanly is not an anomaly check, so it still blocks.
@@ -3095,7 +3123,7 @@ pub(crate) async fn scan_packages_versions(
             );
         }
 
-        if package_blocked || candidate_failed_alone {
+        if package_blocked || !install_failures.is_empty() {
             continue;
         }
 
@@ -6823,6 +6851,65 @@ read(6, "\x00\x44\x00\x00\x81\x80\x00\x01\x00\x02\x00\x00\x00\x00\x03\x66\x6f\x6
         report.blocked_reasons.clone()
     }
 
+    /// Dropping a failed baseline can take the usable count below `baseline_count`, which is the
+    /// condition the new-package exemption waits for. That made a path reachable that the previous
+    /// control flow never reached: the exemption replaces the report with `allowed: true`, which
+    /// would have cleared the `install_failed` block outright. The guard is that an exemption may
+    /// not clear a failed install, whichever version failed (FIXED #532).
+    #[tokio::test]
+    async fn an_exemption_cannot_clear_a_failed_baseline_either() {
+        let _env = EnvVarGuard::set("GYRSEEK_TEST_FORCE_RELEASES_LAST_24H", "0");
+        let base = "execve(\"/usr/bin/sh\", [\"sh\", \"-c\", \"echo ok\"], 0x7ff) = 0\n";
+        let runner = FailingInstallRunner {
+            inner: MockRunner {
+                traces: HashMap::from([
+                    (("pkg".to_string(), "2.0.0".to_string()), base.to_string()),
+                    (("pkg".to_string(), "1.9.0".to_string()), base.to_string()),
+                    (("pkg".to_string(), "1.8.0".to_string()), base.to_string()),
+                ]),
+            },
+            // The candidate installs cleanly; one of its two baselines does not.
+            failing: HashMap::from([(
+                ("pkg".to_string(), "1.8.0".to_string()),
+                crate::sandbox::InstallFailure {
+                    exit_code: 1,
+                    output: "error: boom".to_string(),
+                },
+            )]),
+        };
+        let policy = PolicyConfig {
+            baseline_count: 2,
+            baseline_overrides: HashMap::from([(
+                "pkg".to_string(),
+                (Some("1.9.0".to_string()), Some("1.8.0".to_string())),
+            )]),
+            new_package_exemptions: [("pkg".to_string(), "2.0.0".to_string())]
+                .into_iter()
+                .collect(),
+            ..PolicyConfig::default()
+        };
+        let results = scan_packages_versions(
+            &runner,
+            "pip",
+            &[("pkg".to_string(), "2.0.0".to_string())],
+            &policy,
+        )
+        .await;
+        let report = results.get("pkg|2.0.0").expect("should have result");
+        assert!(
+            !report.allowed,
+            "an exemption must not clear a failed baseline: {:?}",
+            report.blocked_reasons
+        );
+        assert!(
+            report
+                .blocked_reasons
+                .contains(&"install_failed".to_string()),
+            "{:?}",
+            report.blocked_reasons
+        );
+    }
+
     #[tokio::test]
     async fn a_candidate_that_ran_something_new_before_failing_reports_both() {
         let reasons = scan_with_new_exec_and_failures(&["2.0.0"]).await;
@@ -6837,9 +6924,28 @@ read(6, "\x00\x44\x00\x00\x81\x80\x00\x01\x00\x02\x00\x00\x00\x00\x03\x66\x6f\x6
     }
 
     #[tokio::test]
-    async fn a_failed_baseline_blocks_on_install_failed_alone() {
-        // The baseline trace is incomplete, so comparing against it would only add noise.
+    async fn a_failed_baseline_is_dropped_and_the_clean_ones_still_compare() {
+        // A baseline that did not install is not a baseline. What it managed to do before failing
+        // is a fragment of an unfinished install, so absorbing it could let that fragment stand in
+        // for "normal" and mask the same behaviour in the candidate — it is dropped rather than
+        // compared against. The clean baseline that remains is still a valid comparison, so the
+        // anomaly is reported next to the failure instead of being thrown away with it
+        // (FIXED #532). The verdict does not soften: `install_failed` still blocks.
         let reasons = scan_with_new_exec_and_failures(&["1.8.0"]).await;
+        assert_eq!(
+            reasons,
+            vec![
+                "install_failed".to_string(),
+                "process_exec_anomaly".to_string()
+            ]
+        );
+    }
+
+    #[tokio::test]
+    async fn every_baseline_failing_leaves_nothing_to_compare() {
+        // With no baseline left there is no comparison to make, which is the one case that blocks
+        // on the failure alone.
+        let reasons = scan_with_new_exec_and_failures(&["1.9.0", "1.8.0"]).await;
         assert_eq!(reasons, vec!["install_failed".to_string()]);
     }
 
@@ -6939,6 +7045,55 @@ read(6, "\x00\x44\x00\x00\x81\x80\x00\x01\x00\x02\x00\x00\x00\x00\x03\x66\x6f\x6
         );
     }
 
+    /// When only baselines failed, the operator's own target installed cleanly and the versions
+    /// named are ones gyrseek chose from the package's history — often old or withdrawn releases
+    /// that cannot be fixed at all. Sending them to "run the same install and resolve the error"
+    /// points at a release they never asked for, so the message names the settings that exclude
+    /// it instead. When their own target failed, the original advice is the right advice.
+    #[test]
+    fn a_baseline_only_failure_points_at_the_baseline_settings() {
+        let failure = crate::sandbox::InstallFailure {
+            exit_code: 1,
+            output: "error: boom".to_string(),
+        };
+        let baseline_only = super::install_failed_message(
+            "pnpm",
+            "pkg",
+            "0.5.1",
+            &[("0.0.0-stage".to_string(), failure.clone())],
+            None,
+        );
+        assert!(
+            baseline_only.contains("Your own target, 0.5.1, installed cleanly"),
+            "{baseline_only}"
+        );
+        assert!(
+            baseline_only.contains("baseline_overrides")
+                && baseline_only.contains("min_baseline_age_hours"),
+            "the way out must be named: {baseline_only}"
+        );
+        assert!(
+            !baseline_only.contains("To fix: run the same install on its own"),
+            "that advice is about a version they never asked for: {baseline_only}"
+        );
+
+        // The candidate failed, alone or beside a baseline: their own install is the thing to fix.
+        for failures in [
+            vec![("0.5.1".to_string(), failure.clone())],
+            vec![
+                ("0.5.1".to_string(), failure.clone()),
+                ("0.0.0-stage".to_string(), failure.clone()),
+            ],
+        ] {
+            let msg = super::install_failed_message("pnpm", "pkg", "0.5.1", &failures, None);
+            assert!(
+                msg.contains("To fix: run the same install on its own"),
+                "{msg}"
+            );
+            assert!(!msg.contains("installed cleanly"), "{msg}");
+        }
+    }
+
     #[test]
     fn install_failed_message_edge_cases() {
         let failure = |code: i32, output: &str| crate::sandbox::InstallFailure {
@@ -6949,6 +7104,7 @@ read(6, "\x00\x44\x00\x00\x81\x80\x00\x01\x00\x02\x00\x00\x00\x00\x03\x66\x6f\x6
         let msg = super::install_failed_message(
             "npm",
             "left-pad",
+            "1.3.0",
             &[
                 ("1.3.0".to_string(), failure(-1, "x")),
                 ("1.2.0".to_string(), failure(255, "y")),
@@ -6963,19 +7119,24 @@ read(6, "\x00\x44\x00\x00\x81\x80\x00\x01\x00\x02\x00\x00\x00\x00\x03\x66\x6f\x6
         assert!(!msg.contains("ran this install with"), "{msg}");
         // pnpm gets the npm image hint, poetry/uv/pip the Python one.
         assert!(
-            super::install_failed_message("pnpm", "p", &[("1".into(), failure(1, "e"))], None)
+            super::install_failed_message("pnpm", "p", "1", &[("1".into(), failure(1, "e"))], None)
                 .contains("GYRSEEK_NPM_SCANNER_IMAGE")
         );
         for m in ["pip", "pip3", "uv", "poetry"] {
             assert!(
-                super::install_failed_message(m, "p", &[("1".into(), failure(1, "e"))], None)
+                super::install_failed_message(m, "p", "1", &[("1".into(), failure(1, "e"))], None)
                     .contains("GYRSEEK_PY_SCANNER_IMAGE"),
                 "{m}"
             );
         }
         // Multi-line output keeps every line, each indented.
-        let msg =
-            super::install_failed_message("uv", "p", &[("1".into(), failure(1, "a\nb\nc"))], None);
+        let msg = super::install_failed_message(
+            "uv",
+            "p",
+            "1",
+            &[("1".into(), failure(1, "a\nb\nc"))],
+            None,
+        );
         assert!(msg.contains("  | a\n  | b\n  | c"), "{msg}");
     }
 
@@ -7007,6 +7168,7 @@ read(6, "\x00\x44\x00\x00\x81\x80\x00\x01\x00\x02\x00\x00\x00\x00\x03\x66\x6f\x6
         let msg = super::install_failed_message(
             "uv",
             "pandas",
+            "2.2.2",
             &failures,
             Some("Python 3.11 (from .python-version)"),
         );
@@ -7016,6 +7178,7 @@ read(6, "\x00\x44\x00\x00\x81\x80\x00\x01\x00\x02\x00\x00\x00\x00\x03\x66\x6f\x6
             super::install_failed_message(
                 "npm",
                 "left-pad",
+                "2.2.2",
                 &failures,
                 Some("Node 22 (from .nvmrc)")
             )
@@ -7032,7 +7195,7 @@ read(6, "\x00\x44\x00\x00\x81\x80\x00\x01\x00\x02\x00\x00\x00\x00\x03\x66\x6f\x6
         assert!(msg.contains("  | Unknown compiler(s)"));
         assert!(msg.contains("No error output was captured for 2.2.1"));
         assert!(
-            super::install_failed_message("npm", "left-pad", &failures, None)
+            super::install_failed_message("npm", "left-pad", "2.2.2", &failures, None)
                 .contains("GYRSEEK_NPM_SCANNER_IMAGE")
         );
     }

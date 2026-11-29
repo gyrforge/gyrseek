@@ -14,10 +14,12 @@
 # next to the anomaly — that is expected here, and the test fails if `install_failed` is the *only*
 # reason, because that would mean the behaviour was never observed.
 #
-# Baselines are pinned and `baseline_count` is 1: the registry's own choice (0.1.0 + 0.0.0-stage)
-# includes an empty pre-release whose tarball pnpm cannot read, which would block the package on
-# `install_failed` before any comparison. Pinning also keeps the test stable as the package gains
-# versions.
+# No gyrseek.yaml: this runs the command an operator would type, with the baselines gyrseek picks
+# itself. That matters — it used to need pinned baselines, because the registry's own choice
+# includes `0.0.0-stage`, an empty pre-release whose tarball pnpm cannot read, and one failed
+# baseline used to discard the whole comparison. A pinned fixture hid that from CI while the bare
+# command reported nothing (FIXED #532), so the pinning is gone on purpose: if the comparison ever
+# becomes that brittle again, this test is what notices.
 #
 # usage: tests/e2e/malicious.sh <npm|pnpm> path/to/gyrseek [gyrseek options...]
 set -euo pipefail
@@ -33,7 +35,6 @@ esac
 
 package='@maverick-doan/ddd-brisbane-demo-package'
 version=0.3.0
-baseline=0.1.0
 
 work=$(mktemp -d)
 cleanup() {
@@ -50,12 +51,6 @@ unset XDG_CONFIG_HOME XDG_CACHE_HOME XDG_DATA_HOME npm_config_registry NPM_CONFI
   PNPM_HOME npm_config_store_dir
 
 echo '{"name":"t","version":"1.0.0","private":true}' >"$work/package.json"
-cat >"$work/gyrseek.yaml" <<YAML
-baseline_count: 1
-baseline_overrides:
-  "$package":
-    baseline-1: "$baseline"
-YAML
 
 out=$(cd "$work" && "$bin" "$@" "$manager" "$subcommand" "$package@$version" 2>&1) && code=0 || code=$?
 
@@ -85,7 +80,7 @@ grep -q "Clear behavioral report" <<<"$out" &&
 grep -q "Comparing versions for '$package'" <<<"$out" ||
   fail "the scan never reached the version comparison"
 
-echo "ok:   $manager blocked $package@$version for executing 'node demo-aws-capture.mjs', which $baseline never did"
+echo "ok:   $manager blocked $package@$version for executing 'node demo-aws-capture.mjs', which its baselines never did"
 if grep -q "install_failed" <<<"$out"; then
   echo "note: install_failed is reported alongside it — the demo payload throws when it cannot read"
   echo "      ~/.aws/credentials, which the sandbox does not have. The anomaly above is what blocks it."
