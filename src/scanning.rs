@@ -58,6 +58,10 @@ pub(crate) struct PolicyConfig {
     pub sensitive_file_access_allowlist: HashMap<String, HashSet<String>>,
     /// Load each installed package after its install and compare what that does too.
     pub import_scan: bool,
+    /// `allow_run: true` in the config. A clear scan then runs the install without
+    /// `--allow-run` on the command line. The flag can turn it on for one run; there
+    /// is no form that turns it off again, so a config that sets it is a standing decision.
+    pub allow_run: bool,
     /// Wall-clock limit (seconds) for one import step; a step that exceeds it blocks the package.
     pub import_timeout_seconds: usize,
     /// The allowlists for behaviour at import time. An install-time entry never allows
@@ -99,6 +103,7 @@ impl Default for PolicyConfig {
             artifact_allowlist: HashMap::new(),
             sensitive_file_access_allowlist: HashMap::new(),
             import_scan: true,
+            allow_run: false,
             import_timeout_seconds: crate::sandbox::DEFAULT_PROBE_TIMEOUT_SECS,
             import_allowlists: ImportAllowlists::default(),
         }

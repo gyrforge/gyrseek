@@ -1,6 +1,6 @@
 [package]
 name = "gyrseek"
-version = "1.4.5"
+version = "1.5.0"
 edition = "2024"
 license = "Apache-2.0"
 description = "Block package installs that behave differently from previous versions"

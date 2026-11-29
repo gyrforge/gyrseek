@@ -29,7 +29,7 @@ fn forwarding_a_missing_host_binary_fails_closed() {
     let dir = tempfile::tempdir().unwrap();
     // Restrict PATH to only the empty temp dir so no real `uv` is reachable.
     let output = common::gyrseek()
-        .args(["uv", "venv"])
+        .args(["uv", "venv", "--allow-run"])
         .env("GYRSEEK_TEST_BYPASS_RUNNER_INIT", "1")
         .env("PATH", dir.path())
         .output()
@@ -57,7 +57,7 @@ fn forwarding_propagates_host_nonzero_exit_status() {
     fake_binary(dir.path(), "uv", 42);
 
     let output = common::gyrseek()
-        .args(["uv", "venv"])
+        .args(["uv", "venv", "--allow-run"])
         .env("GYRSEEK_TEST_BYPASS_RUNNER_INIT", "1")
         .env("PATH", prepend_path(dir.path()))
         .output()
@@ -78,7 +78,7 @@ fn forwarding_preserves_host_success_exit_status() {
     fake_binary(dir.path(), "uv", 0);
 
     let output = common::gyrseek()
-        .args(["uv", "venv"])
+        .args(["uv", "venv", "--allow-run"])
         .env("GYRSEEK_TEST_BYPASS_RUNNER_INIT", "1")
         .env("PATH", prepend_path(dir.path()))
         .output()

@@ -64,23 +64,42 @@ fn bare_uv_lock_is_routed_to_lockfile_scan() {
 #[test]
 fn uv_venv_stays_unscanned_passthrough() {
     let dir = tempfile::tempdir().unwrap();
-    let output = common::gyrseek()
-        .args(["uv", "venv"])
-        .current_dir(dir.path())
-        .env("GYRSEEK_TEST_BYPASS_RUNNER_INIT", "1")
-        // Restrict PATH to the empty temp dir so the forward has no real `uv`.
-        .env("PATH", dir.path())
-        .output()
-        .expect("gyrseek process should run");
+    let run = |extra: &[&str]| {
+        let mut args = vec!["uv", "venv"];
+        args.extend_from_slice(extra);
+        let output = common::gyrseek()
+            .args(&args)
+            .current_dir(dir.path())
+            .env("GYRSEEK_TEST_BYPASS_RUNNER_INIT", "1")
+            // Restrict PATH to the empty temp dir so the forward has no real `uv`.
+            .env("PATH", dir.path())
+            .output()
+            .expect("gyrseek process should run");
+        String::from_utf8_lossy(&output.stdout).to_string()
+    };
 
-    let stdout = String::from_utf8_lossy(&output.stdout);
+    // Routing is unchanged: a passthrough never reaches a lockfile-scan branch.
+    let stdout = run(&["--allow-run"]);
     assert!(
         !stdout.contains("no packages found"),
         "uv venv must not reach any lockfile-scan branch, got: {stdout}"
     );
+    // With the opt-in it reaches the host binary (absent here, hence the failure).
     assert!(
         stdout.contains("Failed to execute host command"),
-        "uv venv should forward to the host binary, got: {stdout}"
+        "uv venv should forward to the host binary once asked, got: {stdout}"
+    );
+
+    // Without it, gyrseek runs nothing at all — a passthrough is still the package manager
+    // running, and gyrseek is a scanner unless asked to act.
+    let stdout = run(&[]);
+    assert!(
+        stdout.contains("Not running uv"),
+        "uv venv must not be forwarded without the opt-in, got: {stdout}"
+    );
+    assert!(
+        !stdout.contains("Failed to execute host command"),
+        "the host binary must not be reached without the opt-in, got: {stdout}"
     );
 }
 

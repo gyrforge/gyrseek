@@ -1289,9 +1289,13 @@ exit 126; }}",
 /// the scanner-writable /work so the dropped-privilege user has a usable cache.
 fn install_invocation(manager: &str, pkg_spec: &str) -> String {
     if manager == "pnpm" {
+        // `${VAR:+…}` expands only when the version check set it, so an older pnpm is passed
+        // nothing rather than a flag it would reject (see `PNPM_ALLOW_BUILDS_STEP`).
+        let name = pkg_spec.rsplit_once('@').map_or(pkg_spec, |(n, _)| n);
         format!(
-            "env HOME=/work pnpm add {} --dir /work --lockfile=false",
-            shell_single_quoted(pkg_spec)
+            "env HOME=/work pnpm add {} --dir /work --lockfile=false ${{GYRSEEK_PNPM_BUILDS:+--allow-build={}}}",
+            shell_single_quoted(pkg_spec),
+            shell_single_quoted(name)
         )
     } else if manager == "npm" {
         format!(
@@ -1466,6 +1470,10 @@ fn script_variable_steps(manager: &str, import: bool) -> Vec<String> {
         format!("gyrseek_kill_payload() {{ {KILL_PAYLOAD_PROCESSES_STEP}; }}"),
         format!("GYRSEEK_INVENTORY='{inventory}'"),
     ];
+    if manager == "pnpm" {
+        steps.push(PNPM_ALLOW_BUILDS_STEP.to_string());
+    }
+
     if import {
         steps.push(format!("GYRSEEK_IMPORT='{load}'"));
     }
@@ -1801,6 +1809,28 @@ const OUTSIDE_WORK_DIRS: &str = "/home/gyrseek /var/tmp /run/lock /dev/shm";
 /// artifact inventories live in the trace tmpfs, so they are untouched. The trailing
 /// `|| true` is needed because the script runs under `set -e` and a failed
 /// cleanup must not abort the remaining probes.
+/// pnpm 10 and later do not run a dependency's install scripts. For an ordinary project that is a
+/// sensible default; for a scanner it is blindness — a package whose payload is a `postinstall` is
+/// never executed in the probe, so gyrseek never sees the behaviour it exists to find, while npm's
+/// probe runs the same script and flags it (FIXED #528). Depending on the pnpm version the install
+/// then either fails (and the package is blocked for the wrong reason) or, worse, **succeeds with
+/// the script skipped**, which is a clear report on a package that was never exercised. The probe
+/// therefore asks pnpm to run the scripts of the package under test, in a sandbox built for
+/// exactly that.
+///
+/// `--allow-build=<name>` is the lever, decided per pnpm version because every alternative was
+/// measured to be worse: `--dangerously-allow-all-builds` exists only from 10.16, a
+/// `pnpm-workspace.yaml` makes `/work` a workspace root (pnpm 10.4 then refuses the install with
+/// `packages field missing or empty`, and with that added, with `ERR_PNPM_ADDING_TO_ROOT`), and
+/// `pnpm add --help` advertises neither flag, so neither can be feature-detected. `--allow-build`
+/// is also narrower than allowing every build: it names the package being scanned.
+///
+/// The version is read once per container (not per probe: inside the traced command it would
+/// become an executed process of the package under test). Below 10.4 nothing is passed, which is
+/// right for pnpm 9 and earlier — they run install scripts anyway — and leaves pnpm 10.0 to 10.3
+/// with the gap, since they reject both flags (OPEN #530).
+const PNPM_ALLOW_BUILDS_STEP: &str = r#"GYRSEEK_PNPM_BUILDS=; v=$(pnpm --version 2>/dev/null); maj=${v%%.*}; rest=${v#*.}; min=${rest%%.*}; case "$maj$min" in ''|*[!0-9]*) ;; *) if [ "$rest" = "$v" ]; then :; elif [ "$maj" -gt 10 ] || { [ "$maj" -eq 10 ] && [ "$min" -ge 4 ]; }; then GYRSEEK_PNPM_BUILDS=1; fi ;; esac"#;
+
 const WORK_RESET_STEP: &str = "find /work /tmp /home/gyrseek /var/tmp /run/lock /dev/shm -mindepth 1 -maxdepth 1 -exec rm -rf {} + 2>/dev/null || true";
 
 /// SIGKILLs every process owned by the scanner user, repeating until none is left (a
@@ -2237,13 +2267,14 @@ mod tests {
         ARTIFACT_INVENTORY_NODE, ARTIFACT_INVENTORY_PYTHON, DEFAULT_MEM_LIMIT, DEFAULT_TRACE_LIMIT,
         EMBEDDED_APPARMOR_PROFILE_NAME, EMBEDDED_APPARMOR_PROFILE_TEXT,
         EMBEDDED_SECCOMP_PROFILE_JSON, KILL_PAYLOAD_PROCESSES_STEP, OUTSIDE_WORK_DIRS,
-        REQUIRED_SCANNER_PROGRAMS, SCANNER_USER, TRACE_FUNCTIONS, WORK_RESET_STEP, base64_decode,
-        build_artifact_scan_steps, build_docker_run_args, build_matrix_script,
-        build_runner_from_env, cap_trace_limit_to_memory, docker_apparmor_enabled_from_env,
-        docker_apparmor_profile_name, image_setup_steps, install_output_tail, is_valid_size,
-        probe_installer, probe_timeout_message, read_frames, read_install_failure,
-        required_programs_step, sandbox_max_processes, sandbox_mem_limit, sandbox_trace_limit,
-        scanner_image_var, scanner_user_setup_steps, size_to_bytes, strace_install_command,
+        PNPM_ALLOW_BUILDS_STEP, REQUIRED_SCANNER_PROGRAMS, SCANNER_USER, TRACE_FUNCTIONS,
+        WORK_RESET_STEP, base64_decode, build_artifact_scan_steps, build_docker_run_args,
+        build_matrix_script, build_runner_from_env, cap_trace_limit_to_memory,
+        docker_apparmor_enabled_from_env, docker_apparmor_profile_name, image_setup_steps,
+        install_invocation, install_output_tail, is_valid_size, probe_file, probe_installer,
+        probe_timeout_message, read_frames, read_install_failure, required_programs_step,
+        sandbox_max_processes, sandbox_mem_limit, sandbox_trace_limit, scanner_image_var,
+        scanner_user_setup_steps, size_to_bytes, strace_install_command,
     };
     use super::{
         DockerRunner, INSTALL_OUTPUT_READ_BYTES, collect_probe_traces, import_invocation,
@@ -5190,6 +5221,91 @@ useradd -m -d /home/gyrseek -s /bin/sh gyrseek; chown gyrseek /work; runuser -u 
         // The message tells the operator how to raise the limit, with a larger example.
         assert!(msg.contains("gyrseek.yaml"));
         assert!(msg.contains("probe_timeout_seconds: 600"));
+    }
+
+    /// pnpm 10 and later do not run a dependency's install scripts, so a `postinstall` payload is
+    /// never executed in the probe: depending on the version the install either fails (the package
+    /// is blocked for the wrong reason) or succeeds with the script skipped (a clear report on a
+    /// package that was never exercised). The probe allows the build of the package it is
+    /// scanning, gated on a pnpm version that accepts the flag, decided once per container.
+    #[test]
+    fn the_pnpm_probe_allows_the_build_of_the_package_it_is_scanning() {
+        let probes = [
+            ("pkg-a".to_string(), "1.0.0".to_string()),
+            ("@scope/pkg-b".to_string(), "2.0.0".to_string()),
+        ];
+        let script = build_matrix_script("pnpm", &probes, true, 300);
+        // Once per container, before any probe: inside a traced command the version check would
+        // become an executed process of the package under test.
+        assert_eq!(
+            script.matches(PNPM_ALLOW_BUILDS_STEP).count(),
+            1,
+            "the version check belongs once at the top: {script}"
+        );
+        let check = script.find(PNPM_ALLOW_BUILDS_STEP).expect("the check");
+        for (idx, (package, _)) in probes.iter().enumerate() {
+            let install = script
+                .find(&probe_file("trace", idx))
+                .expect("the install of this probe");
+            assert!(check < install, "probe {idx} installs before the check");
+            // The package it is scanning, not every package: a scoped name included.
+            assert!(
+                script.contains(&format!("--allow-build='{package}'")),
+                "{package} is not allowed to build: {script}"
+            );
+        }
+        // Conditional, so a pnpm that would reject the flag is passed nothing at all rather than
+        // failing every probe. Measured: 10.0 rejects both build flags, 10.4 takes --allow-build,
+        // 10.16 also takes --dangerously-allow-all-builds, and 9 runs install scripts anyway.
+        assert!(
+            script.contains("${GYRSEEK_PNPM_BUILDS:+--allow-build="),
+            "the flag must be conditional: {script}"
+        );
+        assert!(
+            PNPM_ALLOW_BUILDS_STEP.contains("pnpm --version")
+                && PNPM_ALLOW_BUILDS_STEP.contains("-ge 4"),
+            "the gate is a version comparison, since neither flag is advertised by `--help`: {PNPM_ALLOW_BUILDS_STEP}"
+        );
+        // No file is written into /work: a `pnpm-workspace.yaml` there makes it a workspace root,
+        // which pnpm 10.4 refuses to install into at all (`packages field missing or empty`).
+        assert!(
+            !script.contains("pnpm-workspace.yaml"),
+            "the workspace file must stay gone: {script}"
+        );
+        // A batch larger than one container is split by `probe_chunks`, and each chunk becomes its
+        // own script: the check has to be in every one of them, or 32 packages at a time would be
+        // scanned with install scripts skipped and no sign of it.
+        let many: Vec<(String, String)> = (0..70)
+            .map(|i| (format!("pkg-{i}"), "1.0.0".to_string()))
+            .collect();
+        let chunks = super::probe_chunks(&many);
+        assert!(chunks.len() > 1, "70 probes must span several containers");
+        for (i, chunk) in chunks.iter().enumerate() {
+            let chunk_script = build_matrix_script("pnpm", chunk, true, 300);
+            assert_eq!(
+                chunk_script.matches(PNPM_ALLOW_BUILDS_STEP).count(),
+                1,
+                "container {i} has no version check: {chunk_script}"
+            );
+        }
+
+        // The probe's own install must stay recognisable to `scanning::is_harness_command`, which
+        // filters it out of the package's exec signatures by `add` plus `--dir`. A flag that moved
+        // either would make every probe blame the package for running pnpm itself.
+        let invocation = install_invocation("pnpm", "pkg-a@1.0.0");
+        let args: Vec<&str> = invocation.split_whitespace().collect();
+        let add = args.iter().position(|a| *a == "add").expect("add");
+        assert_eq!(args.get(add + 1), Some(&"'pkg-a@1.0.0'"), "{invocation}");
+        assert!(args.contains(&"--dir"), "{invocation}");
+
+        // Only pnpm needs any of this: npm and the Python managers run install scripts as they are.
+        for manager in ["npm", "pip", "uv", "poetry"] {
+            let other = build_matrix_script(manager, &probes, true, 300);
+            assert!(
+                !other.contains("GYRSEEK_PNPM_BUILDS") && !other.contains("--allow-build"),
+                "{manager} must not be given a pnpm setting: {other}"
+            );
+        }
     }
 
     #[test]

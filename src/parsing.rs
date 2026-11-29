@@ -133,7 +133,18 @@ fn uv_index_source(table: &toml::Table) -> LockSource {
         .any(|k| source.contains_key(*k))
         || source.get("workspace").and_then(|v| v.as_bool()) == Some(true)
     {
-        return LockSource::Local;
+        // The project being developed is itself an `editable`/`virtual` entry at `.`, so every
+        // `uv sync` has one. Naming it would tell the operator their own project is their own
+        // project, on every scan; a sibling at another path is worth naming (FIXED #522).
+        let is_this_project = ["editable", "virtual", "directory", "path"]
+            .iter()
+            .filter_map(|k| toml_str(source, k))
+            .any(|path| path == ".");
+        return if is_this_project {
+            LockSource::LocalRoot
+        } else {
+            LockSource::Local
+        };
     }
     if let Some(index) = toml_str(source, "registry") {
         return python_url_source(index);
@@ -269,7 +280,11 @@ fn python_lock_packages(
             .as_deref()
             .map_or(name.clone(), |v| format!("{name}@{v}"));
         match source {
-            LockSource::Local => continue,
+            LockSource::Local => {
+                record_local_entry(&name);
+                continue;
+            }
+            LockSource::LocalRoot => continue,
             LockSource::Remote(from) if !exempt.contains(&name) => {
                 remote.push(format!("{shown} (from {from})"));
                 continue;
@@ -581,6 +596,29 @@ pub(crate) fn read_input(path: &str) -> std::io::Result<String> {
         }
     }
     read
+}
+
+/// Lockfile entries left out of the scan because they are local: a `link:`, `file:`, relative or
+/// `workspace:` resolution for npm and pnpm, an `editable`/`directory`/`path`/`workspace` entry for
+/// uv, a `directory` or local `file` for Poetry. They are the operator's own code and have no
+/// published version history to diff against, so skipping them is right — but the install that
+/// follows still installs them, so a clear report covers less than the install does and has to say
+/// so (FIXED #522). Collected here rather than returned, like `INPUTS` above and for the same
+/// reason: the names are known deep inside five parsers and needed once at the top.
+static LOCAL_ENTRIES: std::sync::Mutex<std::collections::BTreeSet<String>> =
+    std::sync::Mutex::new(std::collections::BTreeSet::new());
+
+fn record_local_entry(name: &str) {
+    if let Ok(mut local) = LOCAL_ENTRIES.lock() {
+        local.insert(name.to_string());
+    }
+}
+
+/// The local lockfile entries skipped so far, sorted and deduplicated.
+pub(crate) fn local_lockfile_entries() -> Vec<String> {
+    LOCAL_ENTRIES
+        .lock()
+        .map_or_else(|_| Vec::new(), |local| local.iter().cloned().collect())
 }
 
 /// Every input file that was read and existed, with the content that was scanned.
@@ -1301,11 +1339,41 @@ pub(crate) fn parse_npm_install_targets_with(
     let positional_args = npm_positional_indexed(args);
 
     if !positional_args.is_empty() {
+        // A non-registry target (`./dir`, `file:`, `git+`, a URL) has no published version
+        // history, so there are no baselines and nothing to compare it against. Silently
+        // dropping it from the scan while still forwarding it installed an uncompared package
+        // next to a clear report that said nothing about it. gyrseek does not install what it
+        // cannot compare, so name them and refuse (FIXED #520, reversing the forward chosen in
+        // FIXED #12; #11's separate fix, not falling back to `package.json`, is unaffected).
+        let uncomparable: Vec<&str> = positional_args
+            .iter()
+            .map(|(_, arg)| *arg)
+            .filter(|arg| is_non_registry_npm_spec(arg))
+            .collect();
+        if !uncomparable.is_empty() {
+            return Err(format!(
+                "cannot compare {}: a local path, git or URL target has no published version history, so there are no baseline versions to diff it against. gyrseek does not install what it cannot compare. Install {} with {} directly, or publish it to a registry so it can be scanned.",
+                // A URL target carries the credentials and token the operator typed, and this
+                // message goes to stdout and so into CI logs. Each target is redacted on its own,
+                // before the separator is added, so a comma inside a URL cannot end the match and
+                // leave the rest of it printed.
+                uncomparable
+                    .iter()
+                    .map(|target| redact_urls(target))
+                    .collect::<Vec<_>>()
+                    .join(", "),
+                if uncomparable.len() == 1 {
+                    "it"
+                } else {
+                    "them"
+                },
+                args.first()
+                    .map(String::as_str)
+                    .unwrap_or("the package manager"),
+            ));
+        }
         let mut targets = ParsedTargets::default();
-        for (idx, arg) in positional_args
-            .into_iter()
-            .filter(|(_, arg)| !is_non_registry_npm_spec(arg))
-        {
+        for (idx, arg) in positional_args.into_iter() {
             match classify_npm_spec(arg)? {
                 NpmSpec::Exact(name, version) => {
                     targets.packages.push((name, version));
@@ -1354,7 +1422,7 @@ pub(crate) fn parse_npm_install_targets_with(
             "npm install --package-lock-only"
         };
         return Err(format!(
-            "No {} found. `{manager} {}` installs whatever package.json's version ranges resolve to, which gyrseek cannot scan in advance. Create a lockfile without installing anything (`{make_one}`, which gyrseek forwards without scanning) and run gyrseek again. Failing closed.",
+            "No {} found. `{manager} {}` installs whatever package.json's version ranges resolve to, which gyrseek cannot scan in advance. Create a lockfile without installing anything by running `{make_one}` with {manager} directly, then run gyrseek again. Failing closed.",
             lockfiles.join(" or "),
             command.unwrap_or("install"),
         ));
@@ -1372,8 +1440,22 @@ pub(crate) fn parse_npm_install_targets_with(
     let packages: Vec<_> = packages.into_iter().collect();
     if packages.is_empty() {
         let files: Vec<&str> = found.iter().map(|(f, _)| *f).collect();
+        // Name the local entries here too: in a pure-workspace repository they are the *whole*
+        // lockfile, and "no registry packages" without them reads as an empty file (FIXED #522).
+        let local = local_lockfile_entries();
+        let skipped = if local.is_empty() {
+            String::new()
+        } else {
+            format!(
+                " Its {} local entr{} your own code and {} no published version history to compare against: {}.",
+                local.len(),
+                if local.len() == 1 { "y is" } else { "ies are" },
+                if local.len() == 1 { "has" } else { "have" },
+                local.join(", ")
+            )
+        };
         return Err(format!(
-            "{} lists no registry packages to scan. Failing closed.",
+            "{} lists no registry packages to scan.{skipped} Failing closed.",
             files.join(" and ")
         ));
     }
@@ -1394,6 +1476,9 @@ enum LockSource {
     Registry,
     /// A path on disk: the user's own code, not scanned.
     Local,
+    /// The project being scanned, rather than a separate local package: left out like `Local`,
+    /// but not worth naming in the report, since the operator knows what they are working on.
+    LocalRoot,
     /// Anything else: another host, a git repository, a tarball URL. The scan would examine the
     /// public package of the same name while the install fetches this, so it cannot vouch for it.
     Remote(String),
@@ -1445,37 +1530,71 @@ fn npm_tarball_matches(url: &str, name: &str, version: &str) -> bool {
     path == format!("{name}/-/{unscoped}-{version}.tgz")
 }
 
-/// Replaces every `scheme://…` in `text` with `scheme://host/…/file`: a lockfile URL can carry
-/// credentials (`user:token@host`) or a token in its query, and the refusal ends up in CI logs.
-fn redact_urls(text: &str) -> String {
-    let url = regex::Regex::new(r"[A-Za-z][A-Za-z0-9+.\-]*://[^\s,)]+").expect("valid pattern");
+/// Reduces every URL in `text` to `scheme://host/…/file`, so a refusal never repeats the
+/// credentials (`user:token@host`) or query token an operator typed: these messages end up in CI
+/// logs. Used for text gyrseek refuses, where the exact URL is not wanted back.
+pub(crate) fn redact_urls(text: &str) -> String {
+    reduce_urls(text, true)
+}
+
+/// The same, but only for a URL that actually carries something a log should not keep — userinfo,
+/// or a query or fragment. For a command gyrseek reports *for the operator to run*, reducing a
+/// clean URL buys nothing and costs them a command they can paste: `--registry
+/// https://registry.npmjs.org/` came back without its trailing slash and with a note warning about
+/// it, and `file:///mnt/mirror/simple`, which cannot carry a credential at all, lost the path that
+/// made it useful. Residual: a token in a path segment is still printed, except in the last
+/// segment, which `redact_urls` keeps too.
+pub(crate) fn redact_credentialed_urls(text: &str) -> String {
+    reduce_urls(text, false)
+}
+
+fn reduce_urls(text: &str, every: bool) -> String {
+    // Stops only at whitespace, so no punctuation inside a URL can end the match early and leave
+    // the rest of it — query token included — printed. Every caller that joins several values
+    // redacts each one first, so a separator is never inside the match. A `)` that closes a
+    // parenthesised mention (`(from https://…/x.whl?q=1)`) would otherwise be swallowed, so one
+    // trailing `)` is handed back when the URL contains no `(` of its own; an interior `)`, as in
+    // `/pkg)part.tgz?token=…`, stays part of the URL and is reduced with it.
+    let url = regex::Regex::new(r"[A-Za-z][A-Za-z0-9+.\-]*://[^\s]+").expect("valid pattern");
     url.replace_all(text, |caps: &regex::Captures| {
-        let (scheme, rest) = caps[0].split_once("://").unwrap_or(("", &caps[0]));
-        let authority = rest.split(['/', '?', '#']).next().unwrap_or("");
-        let host = authority.rsplit('@').next().unwrap_or(authority);
-        let path = rest[authority.len()..]
-            .split(['?', '#'])
-            .next()
-            .unwrap_or("");
-        match path.trim_end_matches('/').rsplit('/').next() {
-            Some(file) if !file.is_empty() && path.matches('/').count() > 0 => {
-                format!("{scheme}://{host}/…/{file}")
-            }
-            _ => format!("{scheme}://{host}"),
-        }
+        let (matched, tail) = match caps[0].strip_suffix(')') {
+            Some(rest) if !rest.contains('(') => (rest, ")"),
+            _ => (&caps[0], ""),
+        };
+        let reduced = reduce_one_url(matched, every);
+        format!("{reduced}{tail}")
     })
     .into_owned()
 }
 
+/// One URL, reduced to `scheme://host/…/file`. `every` false leaves a URL that carries nothing a
+/// log should not keep (no userinfo, query or fragment) exactly as it was.
+fn reduce_one_url(url: &str, every: bool) -> String {
+    let (scheme, rest) = url.split_once("://").unwrap_or(("", url));
+    let authority = rest.split(['/', '?', '#']).next().unwrap_or("");
+    if !every && !authority.contains('@') && !rest.contains('?') && !rest.contains('#') {
+        return url.to_string();
+    }
+    let host = authority.rsplit('@').next().unwrap_or(authority);
+    let path = rest[authority.len()..]
+        .split(['?', '#'])
+        .next()
+        .unwrap_or("");
+    match path.trim_end_matches('/').rsplit('/').next() {
+        Some(file) if !file.is_empty() && path.matches('/').count() > 0 => {
+            format!("{scheme}://{host}/…/{file}")
+        }
+        _ => format!("{scheme}://{host}"),
+    }
+}
+
 fn remote_lock_error(remote: &[String], registry: &str, hosts: &[&str]) -> String {
-    let shown = redact_urls(
-        &remote
-            .iter()
-            .take(5)
-            .cloned()
-            .collect::<Vec<_>>()
-            .join(", "),
-    );
+    let shown = remote
+        .iter()
+        .take(5)
+        .map(|entry| redact_urls(entry))
+        .collect::<Vec<_>>()
+        .join(", ");
     let more = remote.len().saturating_sub(5);
     format!(
         "{shown}{} do not come from {registry} ({}). gyrseek scans the public registry package of the same name and version, which would not describe what the lockfile installs. If these are your own private packages add them to internal_package_exemptions; otherwise fix the lockfile",
@@ -1505,9 +1624,14 @@ pub(crate) fn parse_npm_lock(
     let mut remote: Vec<String> = Vec::new();
     let mut add = |name: &str, entry: &serde_json::Value| {
         let flag = |k: &str| entry.get(k).and_then(|v| v.as_bool()) == Some(true);
-        let (Some(version), false, false) = (
+        if flag("link") {
+            // A workspace link or a `file:` sibling: the operator's own code, with no published
+            // version to compare, and it has no `version` field to classify either.
+            record_local_entry(name);
+            return;
+        }
+        let (Some(version), false) = (
             entry.get("version").and_then(|v| v.as_str()),
-            flag("link"),
             flag("inBundle"),
         ) else {
             return;
@@ -1531,7 +1655,9 @@ pub(crate) fn parse_npm_lock(
             other => other,
         };
         match source {
-            LockSource::Local => {}
+            // npm has no root entry here (the `""` key is filtered before this), so `LocalRoot`
+            // cannot occur; it is matched with `Local` so a future source cannot slip through.
+            LockSource::Local | LockSource::LocalRoot => record_local_entry(name),
             LockSource::Registry if semver::Version::parse(version).is_ok() => {
                 found.insert((name.to_string(), version.to_string()));
             }
@@ -1603,6 +1729,36 @@ pub(crate) fn pnpm_package_key(key: &str) -> Option<(&str, &str)> {
 /// `/name@1.2.3(peer@1)` (v6) or `name@1.2.3` (v9). As for npm, an entry whose resolution is a
 /// tarball on another host, a git repository or a commit is an error unless the package is
 /// exempt; a directory resolution is the user's own code and is left out.
+/// Names every `link:`/`file:` dependency an importer declares, so the report can say it was not
+/// compared. pnpm records these under the importer rather than as packages, since there is nothing
+/// to download for them.
+fn record_pnpm_importer_links(lock: &serde_yaml::Value) {
+    let Some(importers) = lock.get("importers").and_then(|v| v.as_mapping()) else {
+        return;
+    };
+    for (_, importer) in importers {
+        for group in ["dependencies", "devDependencies", "optionalDependencies"] {
+            let Some(deps) = importer.get(group).and_then(|v| v.as_mapping()) else {
+                continue;
+            };
+            for (name, dep) in deps {
+                // v9 and v6 give each dependency a table (`version`, `specifier`); v5 maps the
+                // name straight to the resolution string.
+                let resolution = dep
+                    .as_str()
+                    .or_else(|| dep.get("version").and_then(|v| v.as_str()))
+                    .or_else(|| dep.get("specifier").and_then(|v| v.as_str()));
+                let (Some(name), Some(resolution)) = (name.as_str(), resolution) else {
+                    continue;
+                };
+                if resolution.starts_with("link:") || resolution.starts_with("file:") {
+                    record_local_entry(name);
+                }
+            }
+        }
+    }
+}
+
 pub(crate) fn parse_pnpm_lock(
     content: &str,
     exempt: &std::collections::HashSet<String>,
@@ -1610,6 +1766,11 @@ pub(crate) fn parse_pnpm_lock(
     let Ok(lock) = serde_yaml::from_str::<serde_yaml::Value>(content) else {
         return Ok(Vec::new());
     };
+    // A local dependency declared directly by the project appears only under `importers`, as
+    // `version: link:<path>`, with no entry in `packages` or `snapshots` at all — which is how a
+    // workspace sibling is normally written. Read before the early return, because a lockfile
+    // whose every dependency is local has no `packages` section to iterate (FIXED #522).
+    record_pnpm_importer_links(&lock);
     let Some(packages) = lock.get("packages").and_then(|v| v.as_mapping()) else {
         return Ok(Vec::new());
     };
@@ -1623,7 +1784,9 @@ pub(crate) fn parse_pnpm_lock(
         let parsed = pnpm_package_key(key);
 
         if has("directory") {
-            continue; // the user's own code
+            // The user's own code: a workspace package or a `link:` sibling.
+            record_local_entry(parsed.map_or(key, |(n, _)| n));
+            continue;
         }
         let tarball = resolution
             .and_then(|r| r.get("tarball"))
@@ -1644,7 +1807,9 @@ pub(crate) fn parse_pnpm_lock(
             (source, ..) => source,
         };
         match (source, name_version) {
-            (LockSource::Local, _) => {}
+            (LockSource::Local | LockSource::LocalRoot, _) => {
+                record_local_entry(name_version.map_or(key, |(n, _)| n))
+            }
             (LockSource::Registry, Some((n, v))) => {
                 found.insert((n.to_string(), v.to_string()));
             }
@@ -2798,11 +2963,14 @@ version = "2.31.0"
         ] {
             assert!(parse(cmd).is_empty(), "{cmd:?}");
         }
-        // Local specs next to a registry spec are skipped, not scanned.
-        assert_eq!(
-            parse(&["npm", "install", "./local", "lodash"]),
-            [pkg("lodash")]
-        );
+        // A local spec next to a registry spec refuses the whole command: it cannot be
+        // compared, and installing it beside a clear report for its neighbour would vouch for
+        // something that was never examined (FIXED #520).
+        let err = parse_npm_install_packages_from_args(&strings(&[
+            "npm", "install", "./local", "lodash",
+        ]))
+        .expect_err("must be refused");
+        assert!(err.contains("./local"), "{err}");
     }
 
     #[test]
@@ -3377,10 +3545,11 @@ version = "2.31.0"
                 "--save-exact"
             ])
         );
-        // Non-registry specs are skipped by the parser and so never rewritten.
+        // An uncomparable spec is refused rather than skipped, so there is nothing to rewrite
+        // and no partially-scanned command to forward (FIXED #520).
         let args = strings(&["npm", "install", "./local", "left-pad"]);
-        let t = parse_npm_install_targets(&args).unwrap();
-        assert_eq!(t.package_args, [3]);
+        let err = parse_npm_install_targets(&args).expect_err("must be refused");
+        assert!(err.contains("./local"), "{err}");
     }
 
     #[test]
@@ -3622,11 +3791,10 @@ version = "2.31.0"
             "install".to_string(),
             "file:../local-pkg".to_string(),
         ];
-        assert!(
-            parse_npm_install_packages_from_args(&a)
-                .expect("should parse")
-                .is_empty()
-        );
+        // The #11 half still holds: the `package.json` fallback must not run, so the error
+        // names the spec that was typed rather than dependencies nobody asked to install.
+        let err = parse_npm_install_packages_from_args(&a).expect_err("must be refused");
+        assert!(err.contains("file:../local-pkg"), "{err}");
         assert!(has_only_non_registry_npm_specs(&a));
         assert!(!should_enforce_package_detection("npm", &a));
 
@@ -3636,10 +3804,12 @@ version = "2.31.0"
             "--save-dev".to_string(),
             "https://registry.example.com/tool.tgz".to_string(),
         ];
+        let err = parse_npm_install_packages_from_args(&b).expect_err("must be refused");
+        // Named by host and file: a URL is redacted so a credential typed into it is not
+        // printed back (see the_refusal_names_the_target_without_repeating_its_credentials).
         assert!(
-            parse_npm_install_packages_from_args(&b)
-                .expect("should parse")
-                .is_empty()
+            err.contains("registry.example.com") && err.contains("tool.tgz"),
+            "{err}"
         );
         assert!(has_only_non_registry_npm_specs(&b));
         assert!(!should_enforce_package_detection("npm", &b));
@@ -3649,11 +3819,8 @@ version = "2.31.0"
             "add".to_string(),
             "./local-pkg.tgz".to_string(),
         ];
-        assert!(
-            parse_npm_install_packages_from_args(&c)
-                .expect("should parse")
-                .is_empty()
-        );
+        let err = parse_npm_install_packages_from_args(&c).expect_err("must be refused");
+        assert!(err.contains("./local-pkg.tgz"), "{err}");
         assert!(has_only_non_registry_npm_specs(&c));
         assert!(!should_enforce_package_detection("pnpm", &c));
 
@@ -3664,10 +3831,10 @@ version = "2.31.0"
             "lodash".to_string(),
             "file:../local-pkg".to_string(),
         ];
-        assert_eq!(
-            parse_npm_install_packages_from_args(&mixed).expect("should parse"),
-            vec![("lodash".to_string(), None)]
-        );
+        // Mixed: the registry half used to be scanned while the local half was installed
+        // uncompared beside its clear report. The whole command is refused now (FIXED #520).
+        let err = parse_npm_install_packages_from_args(&mixed).expect_err("must be refused");
+        assert!(err.contains("file:../local-pkg"), "{err}");
         assert!(!has_only_non_registry_npm_specs(&mixed));
         assert!(should_enforce_package_detection("npm", &mixed));
 
@@ -3678,15 +3845,18 @@ version = "2.31.0"
     }
 
     #[test]
-    fn pnpm_install_args_skip_non_registry_specs() {
+    fn pnpm_install_args_refuse_a_workspace_spec() {
         let a = vec![
             "pnpm".to_string(),
             "install".to_string(),
             "workspace:*".to_string(),
             "lodash".to_string(),
         ];
-        let parsed = parse_npm_install_packages_from_args(&a).expect("should parse");
-        assert_eq!(parsed, vec![("lodash".to_string(), None)]);
+        // A workspace sibling is local code with no registry history, so it cannot be compared
+        // either. Monorepos that depend on a sibling this way have to run pnpm directly for
+        // that command; gyrseek has nothing to say about it and will not install it blind.
+        let err = parse_npm_install_packages_from_args(&a).expect_err("must be refused");
+        assert!(err.contains("workspace:*"), "{err}");
     }
 
     #[test]
@@ -3751,6 +3921,78 @@ version = "2.31.0"
 
     fn npm_lock(lock: &str) -> Vec<String> {
         pkgs(parse_npm_lock(lock, &exempt(&[])).expect("registry-only lockfile"))
+    }
+
+    /// Every parser leaves local entries out of the scan, which is right — they are the
+    /// operator's own code and have no published history to diff — but the install that follows
+    /// installs them, so a clear report covers less than the install does. Each parser has to name
+    /// what it skipped (FIXED #522). Membership, not equality: the recorder is process-wide, like
+    /// the input tracker beside it, so other tests in this binary add to it too.
+    #[test]
+    fn every_parser_names_the_local_entries_it_leaves_out() {
+        let npm = r#"{"lockfileVersion":3,"packages":{
+            "node_modules/lodash":{"version":"4.17.21","resolved":"https://registry.npmjs.org/lodash/-/lodash-4.17.21.tgz"},
+            "node_modules/marker-npm-link":{"resolved":"packages/mine","link":true},
+            "node_modules/marker-npm-file":{"version":"1.0.0","resolved":"file:../sibling"}}}"#;
+        parse_npm_lock(npm, &exempt(&[])).expect("registry-only");
+
+        // pnpm has two shapes: a `packages` entry resolved from a directory, and — the usual one
+        // for a workspace sibling — a dependency the importer declares as `link:`, which has no
+        // `packages` or `snapshots` entry at all.
+        let pnpm = "lockfileVersion: '9.0'\nimporters:\n  .:\n    dependencies:\n      marker-pnpm-link:\n        specifier: link:../sibling\n        version: link:../sibling\n    devDependencies:\n      marker-pnpm-devlink:\n        specifier: link:../tool\n        version: link:../tool\npackages:\n  marker-pnpm-dir@1.0.0:\n    resolution: {directory: ../sibling, type: directory}\n  lodash@4.17.21:\n    resolution: {integrity: sha512-x}\nsnapshots: {}\n";
+        parse_pnpm_lock(pnpm, &exempt(&[])).expect("registry-only");
+        // A lockfile whose every dependency is local has no `packages` section to iterate, so the
+        // importer scan has to happen before that early return.
+        let only_links = "lockfileVersion: '9.0'\nimporters:\n  .:\n    dependencies:\n      marker-pnpm-only:\n        specifier: link:../only\n        version: link:../only\n";
+        parse_pnpm_lock(only_links, &exempt(&[])).expect("no packages section");
+        // A v5 lockfile maps the name straight to the resolution string instead of a table, and
+        // `file:` is a local resolution as much as `link:` is.
+        let v5 = "lockfileVersion: 5.4\nimporters:\n  .:\n    specifiers:\n      marker-pnpm-v5: link:../v5\n    dependencies:\n      marker-pnpm-v5: link:../v5\n      marker-pnpm-file: file:../tarball.tgz\n";
+        parse_pnpm_lock(v5, &exempt(&[])).expect("no packages section");
+
+        // A sibling at another path is named; the project itself (`editable = "."`, which every
+        // `uv sync` has) is not, or the notice would fire on every Python lockfile scan to say
+        // that the operator's own project is their own project.
+        let uv = "version = 1\n\n[[package]]\nname = \"marker-uv-path\"\nversion = \"1.0.0\"\nsource = { editable = \"../sibling\" }\n\n[[package]]\nname = \"marker-uv-root\"\nversion = \"0.1.0\"\nsource = { editable = \".\" }\n\n[[package]]\nname = \"marker-uv-workspace\"\nversion = \"1.0.0\"\nsource = { workspace = true }\n\n[[package]]\nname = \"six\"\nversion = \"1.16.0\"\nsource = { registry = \"https://pypi.org/simple\" }\n";
+        parse_uv_lock(uv, &exempt(&[])).expect("registry-only");
+
+        // Poetry has two local shapes: a `directory` source and a `file` source whose url is a
+        // path rather than a URL.
+        let poetry = "[[package]]\nname = \"marker-poetry-dir\"\nversion = \"1.0.0\"\n\n[package.source]\ntype = \"directory\"\nurl = \"../sibling\"\n\n[[package]]\nname = \"marker-poetry-file\"\nversion = \"1.0.0\"\n\n[package.source]\ntype = \"file\"\nurl = \"../wheels/x-1.0.0-py3-none-any.whl\"\n\n[[package]]\nname = \"six\"\nversion = \"1.16.0\"\n";
+        parse_poetry_lock(poetry, &exempt(&[])).expect("registry-only");
+
+        let pylock = "lock-version = \"1.0\"\n\n[[packages]]\nname = \"marker-pylock-dir\"\nversion = \"1.0.0\"\n[packages.directory]\npath = \"../sibling\"\n\n[[packages]]\nname = \"six\"\nversion = \"1.16.0\"\n";
+        parse_pylock(pylock, &exempt(&[])).expect("registry-only");
+
+        let named = local_lockfile_entries();
+        for marker in [
+            "marker-npm-link",
+            "marker-npm-file",
+            "marker-pnpm-dir",
+            "marker-pnpm-link",
+            "marker-pnpm-devlink",
+            "marker-pnpm-only",
+            "marker-pnpm-v5",
+            "marker-pnpm-file",
+            "marker-uv-path",
+            "marker-poetry-dir",
+            "marker-poetry-file",
+            "marker-pylock-dir",
+            "marker-uv-workspace",
+        ] {
+            assert!(
+                named.iter().any(|n| n == marker),
+                "{marker} was skipped without being named: {named:?}"
+            );
+        }
+        // A registry package is scanned, not reported as skipped; nor is the project being
+        // worked on, which is a local entry in every uv lockfile.
+        assert!(
+            !named
+                .iter()
+                .any(|n| n == "lodash" || n == "six" || n == "marker-uv-root"),
+            "{named:?}"
+        );
     }
 
     #[test]
@@ -4403,7 +4645,88 @@ version = "2.31.0"
             "git+ssh://github.com/…/y.git"
         );
         assert_eq!(redact_urls("https://h.example"), "https://h.example");
+        // Punctuation legal inside a URL must not end the match and leave the query string
+        // behind it printed: a comma, and a `)` that is not closing a mention.
+        assert_eq!(
+            redact_urls("https://u:pw@evil.example/a/pkg)part.tgz?token=abc123"),
+            "https://evil.example/…/pkg)part.tgz"
+        );
+        // …while a `)` that closes a parenthesised mention is still handed back.
+        assert_eq!(
+            redact_urls("(from https://u:p@h.example/a/b/c.whl?q=1)"),
+            "(from https://h.example/…/c.whl)"
+        );
+        // A URL with parentheses of its own keeps them and is reduced as one URL.
+        assert_eq!(
+            redact_urls("https://u:p@h.example/a/(x)/c.whl?q=1"),
+            "https://h.example/…/c.whl"
+        );
+        assert_eq!(
+            redact_urls("https://u:pw@evil.example/a/pkg,part.tgz?token=abc123"),
+            "https://evil.example/…/pkg,part.tgz"
+        );
         assert_eq!(redact_urls("github:user/repo#abc"), "github:user/repo#abc");
+        // The attached spelling of an index flag is one argument, so the URL sits inside a
+        // larger string and only that part may be reduced.
+        assert_eq!(
+            redact_urls("--index-url=https://u:pw@h.example/simple?token=t"),
+            "--index-url=https://h.example/…/simple"
+        );
+        // Degenerate and multiple forms: nothing to reduce, or two URLs in one string.
+        assert_eq!(redact_urls("https://"), "https://");
+        assert_eq!(redact_urls("no url here"), "no url here");
+        assert_eq!(
+            redact_urls("https://u:p@a.example/x/y and https://q:r@b.example/z"),
+            "https://a.example/…/y and https://b.example/…/z"
+        );
+        // A trailing slash is ignored rather than taken as an empty file name, so the last real
+        // segment identifies the target.
+        assert_eq!(
+            redact_urls("https://u:p@h.example/a/b/"),
+            "https://h.example/…/b"
+        );
+        // No path at all: there is nothing to name but the host.
+        assert_eq!(redact_urls("https://u:p@h.example"), "https://h.example");
+    }
+
+    /// The command a clear scan reports is meant to be pasted, so only a URL that carries
+    /// something a log should not keep is reduced there. Reducing a clean URL would cost the
+    /// operator a working command and hide nothing.
+    #[test]
+    fn a_reported_command_keeps_a_url_that_carries_no_secret() {
+        for clean in [
+            "https://registry.npmjs.org/",
+            "https://pypi.org/simple",
+            // `file:` cannot carry a credential at all, and the path is the point of it.
+            "file:///mnt/mirror/simple",
+            "--index-url=https://pypi.org/simple",
+            "git+https://github.com/x/y.git",
+        ] {
+            assert_eq!(redact_credentialed_urls(clean), clean, "{clean}");
+        }
+        // Userinfo, a query or a fragment: reduced, exactly as a refusal would.
+        for (carries, want) in [
+            (
+                "https://u:pw@h.example/a/simple",
+                "https://h.example/…/simple",
+            ),
+            (
+                "https://h.example/a/simple?token=abc",
+                "https://h.example/…/simple",
+            ),
+            ("https://h.example/a/b#frag", "https://h.example/…/b"),
+            (
+                "--index-url=https://u:pw@h.example/simple",
+                "--index-url=https://h.example/…/simple",
+            ),
+        ] {
+            assert_eq!(redact_credentialed_urls(carries), want, "{carries}");
+        }
+        // A refusal still reduces every URL: it prints lockfile content nobody pastes.
+        assert_eq!(
+            redact_urls("https://registry.npmjs.org/"),
+            "https://registry.npmjs.org"
+        );
     }
 
     #[test]
@@ -4808,16 +5131,91 @@ version = "2.31.0"
     // --- gap #9: parse_npm_install_packages_from_args link: spec not filtered ---
 
     #[test]
-    fn npm_install_args_skips_link_spec() {
+    fn npm_install_args_refuse_a_link_spec_beside_a_real_package() {
         let a = vec![
             "npm".to_string(),
             "install".to_string(),
             "link:../local-pkg".to_string(),
             "lodash".to_string(),
         ];
-        let parsed = parse_npm_install_packages_from_args(&a).expect("should parse");
-        // link: is a non-registry spec; only lodash (a real package) should be scanned.
-        assert_eq!(parsed, vec![("lodash".to_string(), None)]);
+        // `link:` has no published version history, so it cannot be compared. It used to be
+        // dropped from the scan and installed anyway, beside a clear report that said nothing
+        // about it; now the whole command is refused and the spec is named (FIXED #520).
+        let err = parse_npm_install_packages_from_args(&a).expect_err("must be refused");
+        assert!(err.contains("link:../local-pkg"), "{err}");
+        assert!(err.contains("cannot compare"), "{err}");
+    }
+
+    /// Every shape `is_non_registry_npm_spec` recognises must reach the refusal, not just the
+    /// two or three that happened to be written down. None of them has a published version
+    /// history, so none can be diffed against baselines, and a kind that slipped through would
+    /// be installed uncompared next to a clear report.
+    #[test]
+    fn every_uncomparable_spec_kind_is_refused_and_named() {
+        for spec in [
+            "file:../local-pkg",
+            "link:../local-pkg",
+            "git+https://github.com/x/y.git",
+            "git+ssh://git@github.com/x/y.git",
+            "git://github.com/x/y.git",
+            "http://evil.example/pkg.tgz",
+            "https://evil.example/pkg.tgz",
+            "workspace:*",
+            "./local-pkg",
+            "../local-pkg",
+            ".",
+            "..",
+            "/abs/local-pkg",
+            "local-pkg.tgz",
+            "local-pkg.tar.gz",
+        ] {
+            for manager in ["npm", "pnpm"] {
+                let command = if manager == "npm" { "install" } else { "add" };
+                let a = vec![manager.to_string(), command.to_string(), spec.to_string()];
+                let Err(err) = parse_npm_install_packages_from_args(&a) else {
+                    panic!("{manager} {spec} must be refused");
+                };
+                assert!(err.contains("cannot compare"), "{manager} {spec}: {err}");
+                // The operator has to see which target was refused. A URL is the one shape
+                // printed in reduced form, because it may carry their credentials.
+                if !spec.contains("://") {
+                    assert!(err.contains(spec), "{manager} {spec}: {err}");
+                } else {
+                    assert!(err.contains("github.com") || err.contains("evil.example"));
+                }
+            }
+        }
+        // A registry package is not caught by any of the above: the refusal must not spread to
+        // the ordinary case, scoped names and `.tgz`-free versions included.
+        for spec in ["lodash", "lodash@4.17.21", "@scope/pkg", "@scope/pkg@1.2.3"] {
+            let a = vec!["npm".to_string(), "install".to_string(), spec.to_string()];
+            assert!(
+                parse_npm_install_packages_from_args(&a).is_ok(),
+                "{spec} must still be scannable"
+            );
+        }
+    }
+
+    /// The refusal names the target, and a URL target carries whatever the operator typed into
+    /// it. This message is printed to stdout, so it must not repeat a password or an access
+    /// token into a CI log; the host and file name are what identify the target.
+    #[test]
+    fn the_refusal_names_the_target_without_repeating_its_credentials() {
+        let a = vec![
+            "npm".to_string(),
+            "install".to_string(),
+            "lodash".to_string(),
+            "https://user:s3cr3t@evil.example/a/pkg.tgz?token=abc123".to_string(),
+        ];
+        let err = parse_npm_install_packages_from_args(&a).expect_err("must be refused");
+        assert!(
+            !err.contains("s3cr3t") && !err.contains("abc123"),
+            "credentials must not reach the message: {err}"
+        );
+        assert!(
+            err.contains("evil.example") && err.contains("pkg.tgz"),
+            "the target must still be identifiable: {err}"
+        );
     }
 
     // --- gap #10: parse_uv_lock_upgrade_packages_from_args — -P followed by a flag ---

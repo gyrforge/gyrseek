@@ -22,7 +22,8 @@ The `Justfile` contains convenience recipes for common tasks. All recipes run fr
 | `just test-pip` | End-to-end test (Docker): creates a venv, then scans and installs `black`, the packages from `tests/pip/requirements.txt`, and runs `pip3 install --upgrade pip` via `pip3`. Builds the release binary first. |
 | `just test-poetry` | End-to-end test (Docker): scans `poetry add black`, `poetry install --no-root`, `poetry update`, and `poetry lock` from the `tests/poetry/` fixture. Builds the release binary first. |
 | `just test-uv` | End-to-end test (Docker): scans `uv add black`, `uv pip install`, `uv sync`, and `uv lock` from the `tests/uv/` fixture. Builds the release binary first. |
-| `just test-docker` | Runs all Docker end-to-end tests (`test-npm`, `test-pnpm`, `test-pip`, `test-poetry`, `test-uv`). |
+| `just test-malicious-npm` / `just test-malicious-pnpm` | End-to-end test (Docker, network): scans a real attack-shaped package whose `postinstall` reads `~/.aws/credentials` and requires gyrseek to block it **for that behaviour** — the process-execution anomaly naming the program it ran, not merely a non-zero exit, which a package that simply failed to install would also produce. Builds the release binary first. |
+| `just test-docker` | Runs every Docker end-to-end test: the five per-manager fixtures, the redirect and lockfile guards, the native-heavy and import-time scans, and the two malicious-package scans. |
 | `just docker-build-python` | Builds the Python scanner image from `docker/Dockerfile.python` as `gyrseek-python-scanner:latest`. |
 | `just docker-build-npm` | Builds the npm/pnpm scanner image from `docker/Dockerfile.npm` as `gyrseek-npm-scanner:latest`. |
 | `just image-pins` | Compares the digest-pinned Python and Node sandbox base images built into `gyrseek` (`src/runtime_image.rs`) with the registry and prints `ok` or `DRIFT` for each. Needs Docker; run it before a release (see `AGENTS.md` for the refresh steps). |

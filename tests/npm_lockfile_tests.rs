@@ -34,6 +34,96 @@ fn project_with_lock() -> tempfile::TempDir {
     dir
 }
 
+/// A lockfile's local entries are left out of the scan — they are the operator's own code, with no
+/// published history to diff — but `npm ci` still installs them and their install scripts still
+/// run, so a clear report covers less than the install does and has to say so (FIXED #522).
+#[test]
+fn local_lockfile_entries_are_named_as_not_compared() {
+    let dir = tempfile::tempdir().expect("temp dir");
+    fs::write(
+        dir.path().join("package.json"),
+        r#"{"dependencies":{"left-pad":"^1.3.0","my-local":"file:dep"}}"#,
+    )
+    .unwrap();
+    fs::write(
+        dir.path().join("package-lock.json"),
+        r#"{"lockfileVersion":3,"packages":{"":{"name":"app"},
+            "node_modules/left-pad":{"version":"1.3.0","resolved":"https://registry.npmjs.org/left-pad/-/left-pad-1.3.0.tgz"},
+            "node_modules/my-local":{"resolved":"dep","link":true},
+            "dep":{"name":"my-local","version":"1.0.0"}}}"#,
+    )
+    .unwrap();
+    let (code, out) = run(dir.path(), &["npm", "install"]);
+    assert_eq!(
+        code,
+        Some(1),
+        "no Docker, so the scan itself fails closed: {out}"
+    );
+    assert!(
+        out.contains("1 local lockfile entry is not compared: my-local"),
+        "the skipped entry must be named: {out}"
+    );
+    assert!(
+        out.contains("Testing 1 package(s)"),
+        "only the registry package is scanned: {out}"
+    );
+
+    // Nothing to say when every entry is a published release: the notice must not become noise.
+    let (_, out) = run(project_with_lock().path(), &["npm", "install"]);
+    assert!(
+        !out.contains("not compared"),
+        "a registry-only lockfile must print no notice: {out}"
+    );
+}
+
+/// Two shapes the single-entry case does not cover: the plural wording, and a lockfile that is
+/// *only* local entries — a pure-workspace repository, where "no registry packages to scan" on its
+/// own reads as an empty file rather than as a lockfile gyrseek cannot compare anything in.
+#[test]
+fn several_local_entries_are_named_in_the_plural_and_when_they_are_the_whole_lockfile() {
+    let entries = |extra: &str| {
+        format!(
+            r#"{{"lockfileVersion":3,"packages":{{"":{{"name":"app"}},
+            {extra}
+            "node_modules/a-local":{{"resolved":"packages/a","link":true}},
+            "node_modules/b-local":{{"resolved":"packages/b","link":true}},
+            "packages/a":{{"name":"a-local","version":"1.0.0"}},
+            "packages/b":{{"name":"b-local","version":"1.0.0"}}}}}}"#
+        )
+    };
+
+    // Beside a registry package: the scan runs and the notice is plural.
+    let dir = tempfile::tempdir().expect("temp dir");
+    fs::write(dir.path().join("package.json"), r#"{"dependencies":{}}"#).unwrap();
+    fs::write(
+        dir.path().join("package-lock.json"),
+        entries(r#""node_modules/left-pad":{"version":"1.3.0","resolved":"https://registry.npmjs.org/left-pad/-/left-pad-1.3.0.tgz"},"#),
+    )
+    .unwrap();
+    let (_, out) = run(dir.path(), &["npm", "install"]);
+    assert!(
+        out.contains("2 local lockfile entries are not compared: a-local, b-local"),
+        "both entries must be named, in the plural: {out}"
+    );
+    // Before the report, not after it: a caveat that arrives after the verdict is read too late.
+    let notice = out.find("not compared").expect("the notice");
+    let report = out.find("Testing 1 package(s)").expect("the scan line");
+    assert!(notice > report, "the notice belongs with the scan: {out}");
+
+    // On their own: the command fails closed, and the message says what the lockfile did hold.
+    let dir = tempfile::tempdir().expect("temp dir");
+    fs::write(dir.path().join("package.json"), r#"{"dependencies":{}}"#).unwrap();
+    fs::write(dir.path().join("package-lock.json"), entries("")).unwrap();
+    let (code, out) = run(dir.path(), &["npm", "install"]);
+    assert_eq!(code, Some(1), "{out}");
+    assert!(
+        out.contains("lists no registry packages to scan")
+            && out.contains("2 local entries are your own code")
+            && out.contains("a-local, b-local"),
+        "the refusal must name what it could not compare: {out}"
+    );
+}
+
 #[test]
 fn npm_install_ci_and_i_scan_the_exact_versions_in_the_lockfile() {
     let dir = project_with_lock();

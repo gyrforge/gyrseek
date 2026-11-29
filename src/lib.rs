@@ -17,9 +17,10 @@ use serde::{Deserialize, Deserializer};
 use parsing::{
     RangeRequest, changed_inputs, check_ranges_against_scanned, freeze_lockfile_install,
     freeze_uv_sync, has_only_non_registry_npm_specs, is_lockfile_only_command,
-    parse_npm_install_targets_with, parse_poetry_lock, parse_pylock, parse_python_install_targets,
-    parse_requirements_packages_from_content, parse_uv_lock,
-    parse_uv_lock_upgrade_packages_from_args, read_input, recorded_inputs, rewrite_args_at,
+    local_lockfile_entries, parse_npm_install_targets_with, parse_poetry_lock, parse_pylock,
+    parse_python_install_targets, parse_requirements_packages_from_content, parse_uv_lock,
+    parse_uv_lock_upgrade_packages_from_args, read_input, recorded_inputs,
+    redact_credentialed_urls, redact_urls, rewrite_args_at,
 };
 use parsing::{parse_package_details, should_enforce_package_detection};
 use runtime_image::{
@@ -113,6 +114,8 @@ struct GyrseekConfig {
     #[serde(default)]
     import_scan: Option<bool>,
     #[serde(default)]
+    allow_run: Option<bool>,
+    #[serde(default)]
     import_timeout_seconds: Option<usize>,
     #[serde(default)]
     import_ip_allowlist: Vec<AllowlistEntry>,
@@ -158,6 +161,14 @@ fn take_flag(args: Vec<String>, flag: &str) -> (Vec<String>, bool) {
 
 fn take_no_sandbox_flag(args: Vec<String>) -> (Vec<String>, bool) {
     take_flag(args, "--no-sandbox")
+}
+
+/// Opt in to actually running the install after a clear scan. Without it gyrseek scans,
+/// reports, and stops: a clear report is evidence, and acting on that evidence is the
+/// operator's decision rather than a side effect of asking for one. Consumed wherever it
+/// appears, like `--no-sandbox`, so it is never forwarded to the package manager.
+fn take_allow_run_flag(args: Vec<String>) -> (Vec<String>, bool) {
+    take_flag(args, "--allow-run")
 }
 
 fn parse_global_options(args: Vec<String>) -> Result<(Vec<String>, String, bool, bool), String> {
@@ -691,6 +702,7 @@ fn load_policy_config(path: &str, explicit: bool) -> Result<PolicyConfig, String
         artifact_allowlist,
         sensitive_file_access_allowlist,
         import_scan: cfg.import_scan.unwrap_or(true),
+        allow_run: cfg.allow_run.unwrap_or(false),
         import_timeout_seconds,
         import_allowlists,
     })
@@ -1094,8 +1106,14 @@ mod config_tests {
             "  all-bad-pkg:\n",
             "    - \"*\"\n",
             "    - /\n",
+            // All four guards, not just the two: a regression dropping the `*/` or `/*` case
+            // used to pass here because only `*` and `/` were exercised (FIXED #382).
+            "    - \"*/\"\n",
+            "    - \"/*\"\n",
             "  mixed-pkg:\n",
             "    - \"*\"\n",
+            "    - \"*/\"\n",
+            "    - \"/*\"\n",
             "    - .env\n", // one valid entry survives
         );
         let mut file = NamedTempFile::new().expect("temp file");
@@ -1112,10 +1130,12 @@ mod config_tests {
             .get("mixed-pkg")
             .expect("mixed-pkg must be present");
         assert!(mixed.contains(".env"), "valid entry must survive");
-        assert!(
-            !mixed.contains("*"),
-            "overly-permissive entry must be removed"
-        );
+        for bad in ["*", "/", "*/", "/*"] {
+            assert!(
+                !mixed.contains(bad),
+                "overly-permissive entry {bad:?} must be removed"
+            );
+        }
     }
 
     #[test]
@@ -1752,6 +1772,17 @@ mod config_tests {
     }
 
     #[test]
+    fn allow_run_is_off_unless_the_config_asks_for_it() {
+        // The defensive default: a clear report does not imply an install.
+        let cfg = load_yaml("baseline_count: 2");
+        assert!(!cfg.allow_run);
+        let on = load_yaml("allow_run: true");
+        assert!(on.allow_run);
+        let off = load_yaml("allow_run: false");
+        assert!(!off.allow_run);
+    }
+
+    #[test]
     fn import_scanning_is_on_by_default_with_the_install_timeout() {
         let cfg = load_yaml("baseline_count: 2");
         assert!(cfg.import_scan);
@@ -1988,6 +2019,9 @@ pub struct GyrSeek {
     package_args: std::cell::RefCell<Option<Vec<usize>>>,
     /// The packages were scanned from a lockfile, so the forwarded install is frozen to it.
     from_lockfile: std::cell::Cell<bool>,
+    /// `--allow-run` was given, so a clear scan runs the install. Without it a
+    /// clear scan reports the command it vetted and stops.
+    allow_run: bool,
 }
 
 /// Builds the sandbox runner on first use, so commands that are forwarded without a scan
@@ -2049,7 +2083,14 @@ impl SandboxRunner for NoopRunner {
 }
 
 impl GyrSeek {
+    /// Test-only: the production path always decides the opt-in explicitly. Gated so a
+    /// release build does not carry an unused constructor (it warned as dead code before).
+    #[cfg(test)]
     pub(crate) fn new(args: Vec<String>) -> Self {
+        Self::with_allow_run(args, false)
+    }
+
+    pub(crate) fn with_allow_run(args: Vec<String>, allow_run: bool) -> Self {
         let manager = args.first().cloned().unwrap_or_default();
         Self {
             passthrough_args: args,
@@ -2057,7 +2098,45 @@ impl GyrSeek {
             ranges: std::cell::RefCell::new(Vec::new()),
             package_args: std::cell::RefCell::new(None),
             from_lockfile: std::cell::Cell::new(false),
+            allow_run,
         }
+    }
+
+    /// The one place a clear scan becomes an install. Every post-scan forward goes through here,
+    /// so the opt-in cannot be missed by adding another call site — the first version of this
+    /// gated only the `bulk_scan!` branch, and the five lockfile paths (`uv lock`, `uv sync`,
+    /// `poetry install`, the single-package path) kept installing without it. It only announces
+    /// the forward; the gate itself is in `forward_args`, so the passthroughs that install
+    /// nothing (`uv venv`, `--package-lock-only`) are held back by the same check.
+    fn install_after_clear_scan(&self, args: &[String]) {
+        if self.allow_run {
+            println!("\u{2139}\u{fe0f} [gyrseek] Forwarding command safely...");
+        }
+        self.forward_args(args);
+    }
+
+    /// What a clear scan reports when `--allow-run` was not given: the exact command
+    /// that was vetted, so the operator can run it themselves, and nothing is installed.
+    fn report_without_running(&self, args: &[String]) {
+        // A URL argument can carry the operator's credentials or an access token — a mirror URL
+        // expanded from a CI secret, for one — and this goes to stdout, so such a URL is reduced
+        // to host and file. Only such a URL: this command is meant to be pasted, and reducing a
+        // clean one would cost that for nothing (`redact_credentialed_urls`).
+        let shown: Vec<String> = args.iter().map(|a| redact_credentialed_urls(a)).collect();
+        let note = if shown.as_slice() == args {
+            ""
+        } else {
+            "\nA URL above is shown by host and file only: put the original back when you run it."
+        };
+        println!(
+            "\u{1f6d1} [gyrseek] Not running {}: `--allow-run` was not given. gyrseek \
+is a scanner; running your package manager is a separate, explicit step.\n\
+    {}\n\
+Run that yourself, or re-run gyrseek with --allow-run to have gyrseek run it.{}",
+            self.manager,
+            shell_command_line(&shown),
+            note
+        );
     }
 
     pub(crate) fn parse_package_details(&self) -> (Option<String>, Option<String>) {
@@ -2073,7 +2152,11 @@ impl GyrSeek {
     /// named packages to the exact versions the scanner resolved and examined.
     /// This closes the gap where an unpinned `install foo` is scanned at one
     /// version while the host manager would otherwise resolve a different one.
-    pub(crate) fn forward_pinned_command(&self, pins: &HashMap<String, String>) {
+    /// The exact command a clear scan vetted: the typed arguments with every scanned package
+    /// rewritten to the version that was examined, frozen to the lockfile where one was read.
+    /// Split out of `forward_pinned_command` so `--allow-run` can report it without
+    /// running it, and so both paths agree on what "what was scanned" means.
+    fn pinned_install_args(&self, pins: &HashMap<String, String>) -> Vec<String> {
         let ranges = self.ranges.borrow();
         // A range is scanned at the latest version; refuse to forward if the range would
         // install something else, and say when it was replaced by the scanned version.
@@ -2094,11 +2177,11 @@ impl GyrSeek {
             if pinned != self.passthrough_args {
                 println!(
                     "ℹ️ [gyrseek] Installing exactly what was scanned: forwarding `{}` so the package manager cannot re-resolve anything the scan did not see.",
-                    pinned.join(" ")
+                    shell_command_line(&pinned)
                 );
             }
         }
-        self.forward_args(&pinned);
+        pinned
     }
 
     fn forward_args(&self, args: &[String]) {
@@ -2106,14 +2189,27 @@ impl GyrSeek {
             return;
         }
 
-        // The scan read these files some time ago. If one changed since, it no longer
-        // describes what the command would install.
+        // The scan read these files some time ago. If one changed since, it no longer describes
+        // what the command would install — which is just as true of a command gyrseek only
+        // reports as of one it runs, so this comes before the opt-in gate. It used to sit after
+        // it, so the default path printed a clear report and exited 0 on a state the forwarding
+        // path refused (FIXED #521). A passthrough recorded no inputs, so this is a no-op there.
         let changed = changed_inputs();
         if !changed.is_empty() {
             exit_with(&format!(
                 "{} changed while gyrseek was scanning, so the scan no longer describes what would be installed. Run the command again. Failing closed.",
                 changed.join(", ")
             ));
+        }
+
+        // gyrseek is a scanner. Running the package manager at all — an install, a
+        // lockfile-only rewrite, `uv venv` — is the thing `--allow-run` asks for,
+        // so nothing is forwarded without it. Gating here rather than at each call site means
+        // a new forward cannot miss it: the first version of this gated one of six post-scan
+        // branches and the other five kept running the manager regardless.
+        if !self.allow_run {
+            self.report_without_running(args);
+            return;
         }
 
         match Command::new(&self.manager).args(&args[1..]).spawn() {
@@ -2338,12 +2434,54 @@ async fn scan_targets(
         println!("❌ [gyrseek] {e}");
         return None;
     }
+    report_local_lockfile_entries();
     scan_many_with_cache(scan_cache, runner, manager, targets, policy).await
+}
+
+/// Names the lockfile entries left out of the scan because they are local, so a clear report is
+/// not read as covering them (FIXED #522). They are the operator's own code — a sibling in the
+/// same repository, the project itself — and have no published version history to diff against,
+/// so gyrseek cannot compare them; the install that follows still installs them, and their
+/// install scripts still run. Refusing the whole lockfile over them would make gyrseek unusable
+/// in any monorepo, so it says what it did not look at instead.
+fn report_local_lockfile_entries() {
+    let local = local_lockfile_entries();
+    if local.is_empty() {
+        return;
+    }
+    println!(
+        "\u{2139}\u{fe0f} [gyrseek] {} local lockfile entr{} not compared: {}. They are your own code, not published releases, so there is no version history to diff them against — but the install still installs them, and their install scripts still run. A clear report below does not cover them.",
+        local.len(),
+        if local.len() == 1 { "y is" } else { "ies are" },
+        local.join(", ")
+    );
 }
 
 enum ForwardMode {
     Original,
     Pinned,
+}
+
+/// A command line as a shell would read it back. An argument holding anything the shell acts
+/// on — a space above all — is single-quoted, so the `--target /tmp/site packages` an operator
+/// pastes cannot split into a second install target; a plain argument is printed bare, which is
+/// almost always the case. Quoting is by outcome, not by taste: the printed line must spawn the
+/// same argv gyrseek scanned.
+fn shell_command_line(args: &[String]) -> String {
+    args.iter()
+        .map(|arg| {
+            if !arg.is_empty()
+                && arg
+                    .chars()
+                    .all(|c| c.is_ascii_alphanumeric() || "-_./:=@+,".contains(c))
+            {
+                arg.clone()
+            } else {
+                format!("'{}'", arg.replace('\'', r#"'"'"'"#))
+            }
+        })
+        .collect::<Vec<_>>()
+        .join(" ")
 }
 
 fn exit_with(msg: &str) -> ! {
@@ -2366,6 +2504,7 @@ pub async fn run(args: Vec<String>) {
 
     let (args, no_sandbox) = take_no_sandbox_flag(args);
     let (args, no_import_scan) = take_flag(args, "--no-import-scan");
+    let (args, allow_run) = take_allow_run_flag(args);
     let (args, config_path, config_explicit, danger_disable_seccomp) =
         match parse_global_options(args) {
             Ok(v) => v,
@@ -2488,7 +2627,16 @@ pub async fn run(args: Vec<String>) {
         );
     }
 
-    let eye = GyrSeek::new(args);
+    // The flag turns installing on for one run; the config key is a standing choice. Either is
+    // enough, and there is deliberately no form that turns it off again: this is an opt-in to
+    // acting on a clear report, so the only question is whether the operator asked for it.
+    let allow_run = allow_run || policy.allow_run;
+    if policy.allow_run {
+        println!(
+            "\u{2139}\u{fe0f} [gyrseek] allow_run is set in the config: a clear scan will run the install without --allow-run"
+        );
+    }
+    let eye = GyrSeek::with_allow_run(args, allow_run);
 
     // Fail closed for unrecognized managers. gyrseek's contract is "I scanned
     // this before forwarding it" — silently forwarding an unscanned command
@@ -2557,10 +2705,8 @@ pub async fn run(args: Vec<String>) {
             {
                 std::process::exit(1);
             }
-            println!(
-                "\n✅ [gyrseek] Clear behavioral report for uv lock update targets. Forwarding command safely..."
-            );
-            eye.forward_original_command();
+            println!("\n✅ [gyrseek] Clear behavioral report for uv lock update targets.");
+            eye.install_after_clear_scan(&eye.passthrough_args);
             return;
         }
 
@@ -2592,10 +2738,8 @@ pub async fn run(args: Vec<String>) {
         {
             std::process::exit(1);
         }
-        println!(
-            "\n✅ [gyrseek] Clear behavioral report for uv lock package set. Forwarding command safely..."
-        );
-        eye.forward_original_command();
+        println!("\n✅ [gyrseek] Clear behavioral report for uv lock package set.");
+        eye.install_after_clear_scan(&eye.passthrough_args);
         return;
     }
 
@@ -2636,10 +2780,8 @@ pub async fn run(args: Vec<String>) {
             std::process::exit(1);
         }
 
-        println!(
-            "\n✅ [gyrseek] Clear behavioral report for poetry lock package set. Forwarding command safely..."
-        );
-        eye.forward_original_command();
+        println!("\n✅ [gyrseek] Clear behavioral report for poetry lock package set.");
+        eye.install_after_clear_scan(&eye.passthrough_args);
         return;
     }
 
@@ -2660,7 +2802,10 @@ pub async fn run(args: Vec<String>) {
             let targets: Vec<(String, String)> = packages
                 .into_iter()
                 .map(|(pkg_name, maybe_version)| {
-                    (pkg_name, maybe_version.unwrap_or_else(|| "latest".to_string()))
+                    (
+                        pkg_name,
+                        maybe_version.unwrap_or_else(|| "latest".to_string()),
+                    )
                 })
                 .collect();
             let pins = match scan_targets(
@@ -2676,13 +2821,14 @@ pub async fn run(args: Vec<String>) {
                 None => std::process::exit(1),
             };
             println!(
-                "\n✅ [gyrseek] Clear behavioral report for {} package set. Forwarding command safely...",
+                "\n✅ [gyrseek] Clear behavioral report for {} package set.",
                 $clear_noun
             );
-            match ForwardMode::$mode {
-                ForwardMode::Original => eye.forward_original_command(),
-                ForwardMode::Pinned => eye.forward_pinned_command(&pins),
-            }
+            let vetted = match ForwardMode::$mode {
+                ForwardMode::Original => eye.passthrough_args.clone(),
+                ForwardMode::Pinned => eye.pinned_install_args(&pins),
+            };
+            eye.install_after_clear_scan(&vetted);
             return;
         }};
     }
@@ -2726,16 +2872,14 @@ pub async fn run(args: Vec<String>) {
         {
             std::process::exit(1);
         }
-        println!(
-            "\n✅ [gyrseek] Clear behavioral report for all locked packages. Forwarding command safely..."
-        );
+        println!("\n✅ [gyrseek] Clear behavioral report for all locked packages.");
         if frozen != eye.passthrough_args {
             println!(
                 "ℹ️ [gyrseek] Installing exactly what was scanned: forwarding `{}` so uv cannot re-lock anything the scan did not see.",
-                frozen.join(" ")
+                shell_command_line(&frozen)
             );
         }
-        eye.forward_args(&frozen);
+        eye.install_after_clear_scan(&frozen);
         return;
     }
 
@@ -2790,7 +2934,7 @@ pub async fn run(args: Vec<String>) {
     {
         if is_lockfile_only_command(&eye.passthrough_args) {
             println!(
-                "ℹ️ [gyrseek] Lockfile-only command: it rewrites the lockfile and installs nothing, so there is nothing to scan yet. Forwarding command directly with --ignore-scripts (npm still runs the project's own lifecycle scripts, such as `prepare`, in this mode). Scan the install that follows."
+                "ℹ️ [gyrseek] Lockfile-only command: it rewrites the lockfile and installs nothing, so there is nothing to scan yet. `--ignore-scripts` is added because npm still runs the project's own lifecycle scripts, such as `prepare`, in this mode. Scan the install that follows."
             );
             let mut args = eye.passthrough_args.clone();
             if !args.iter().any(|a| a == "--ignore-scripts") {
@@ -2800,15 +2944,33 @@ pub async fn run(args: Vec<String>) {
             return;
         }
 
+        // A redirect is the more fundamental problem and gets reported first: the uncomparable
+        // targets below are refused while parsing, which happens before the runner is ever
+        // touched, so without this a redirected registry came back as "cannot compare" on the
+        // mixed command while the all-non-registry command named the redirect. The lockfile-only
+        // passthrough above returns before this, so an unscanned command is still never refused
+        // for a setting. The check only reads a decision already made at startup.
+        runner.check_index_settings();
+
         if has_only_non_registry_npm_specs(&eye.passthrough_args) {
-            // Nothing is scanned on this path, but the package's own dependencies would still
-            // come from a redirected registry.
-            runner.check_index_settings();
-            println!(
-                "ℹ️ [gyrseek] Only non-registry package specifications detected. Forwarding command directly..."
-            );
-            eye.forward_original_command();
-            return;
+            // Every target here is a local path, git reference or URL: none has a published
+            // version history, so none can be compared against baselines. Forwarding them
+            // installed software gyrseek had no opinion about (FIXED #520, reversing the
+            // forward chosen in FIXED #12). The index settings are checked above, so a
+            // redirected registry is reported as that rather than as this.
+            exit_with(&format!(
+                "cannot compare any target of `{}`: a local path, git or URL target has no published version history, so there are no baseline versions to diff it against. gyrseek does not install what it cannot compare. Run it with {} directly if that is what you want.",
+                // Redacted per argument, then quoted: a URL target would otherwise repeat the
+                // operator's credentials and query token on stdout, and redacting the joined
+                // line would swallow a closing quote with the query string.
+                shell_command_line(
+                    &eye.passthrough_args
+                        .iter()
+                        .map(|a| redact_urls(a))
+                        .collect::<Vec<_>>(),
+                ),
+                eye.manager,
+            ));
         }
 
         let npm_sub = eye
@@ -2862,14 +3024,111 @@ pub async fn run(args: Vec<String>) {
         std::process::exit(1);
     }
 
-    println!("\n✅ [gyrseek] Clear behavioral report. Forwarding command safely...");
+    println!("\n✅ [gyrseek] Clear behavioral report.");
     let pins = HashMap::from([(pkg_name, report.resolved_version)]);
-    eye.forward_pinned_command(&pins);
+    let pinned = eye.pinned_install_args(&pins);
+    eye.install_after_clear_scan(&pinned);
 }
 
 #[cfg(test)]
 mod gyrseek_tests {
-    use super::GyrSeek;
+    use super::{GyrSeek, shell_command_line};
+
+    /// The command a clear scan prints is meant to be pasted, so a shell must read it back as
+    /// the same argv gyrseek scanned. Checked by outcome — `sh` prints the arguments it
+    /// actually got — rather than by comparing it with a hand-written expectation.
+    #[test]
+    fn the_printed_command_is_read_back_by_a_shell_as_the_arguments_that_were_scanned() {
+        for args in [
+            vec![
+                "pip",
+                "install",
+                "six==1.16.0",
+                "--target",
+                "/tmp/site packages",
+            ],
+            vec!["npm", "install", "@scope/pkg@1.2.3"],
+            vec!["pip", "install", "six==1.16.0; python_version<\"3.13\""],
+            vec!["npm", "install", "it's", "a$HOME", "x;rm -rf /", "", "-"],
+            // A newline, a tab, a glob, a backslash, a backtick and a non-ASCII name: a shell
+            // acts on every one of them, and a path really can contain the first two.
+            vec!["npm", "install", "--cache", "/tmp/a\nb", "/tmp/a\tb"],
+            vec!["npm", "install", "*", "a\\b", "`id`", "pkg-ü", "--flag=a b"],
+        ] {
+            let owned: Vec<String> = args.iter().map(|s| s.to_string()).collect();
+            let line = shell_command_line(&owned);
+            // NUL-delimited, not line-delimited: an argument may itself contain a newline, and a
+            // line-delimited read-back would report that as two arguments and hide a real pass.
+            let out = std::process::Command::new("sh")
+                .arg("-c")
+                .arg(format!("printf '%s\\0' {line}"))
+                .output()
+                .expect("sh runs");
+            let text = String::from_utf8_lossy(&out.stdout);
+            // `split_terminator` drops only the trailing delimiter, so a broken quoting that
+            // produced an extra argument is still counted rather than truncated away.
+            let read_back: Vec<String> = text.split_terminator('\0').map(str::to_string).collect();
+            assert_eq!(read_back, owned, "line was: {line}");
+        }
+        // A plain command is printed bare: the quoting must not make the common case noisy.
+        assert_eq!(
+            shell_command_line(&["npm".into(), "install".into(), "lodash@4.17.21".into()]),
+            "npm install lodash@4.17.21"
+        );
+    }
+
+    #[test]
+    fn the_allow_run_flag_is_consumed_wherever_it_appears() {
+        // Like --no-sandbox: it is gyrseek's own flag and must never reach the package
+        // manager, which would reject it.
+        for args in [
+            vec!["npm", "install", "lodash", "--allow-run"],
+            vec!["npm", "--allow-run", "install", "lodash"],
+            vec!["--allow-run", "npm", "install", "lodash"],
+        ] {
+            let owned: Vec<String> = args.iter().map(|s| s.to_string()).collect();
+            let (kept, found) = super::take_allow_run_flag(owned);
+            assert!(found, "{args:?}");
+            assert!(
+                !kept.iter().any(|a| a == "--allow-run"),
+                "the flag must be stripped: {kept:?}"
+            );
+            assert_eq!(kept.len(), 3, "only the flag is removed: {kept:?}");
+        }
+    }
+
+    #[test]
+    fn without_the_flag_nothing_is_installed_by_default() {
+        // The default is scan-and-report. A clear scan is evidence; acting on it is the
+        // operator's decision, so `allow_run` is false unless asked for.
+        let eye = GyrSeek::new(vec!["npm".to_string(), "install".to_string()]);
+        assert!(!eye.allow_run);
+        let (_, found) = super::take_allow_run_flag(vec!["npm".to_string(), "install".to_string()]);
+        assert!(!found, "absent flag must not be reported as present");
+    }
+
+    #[test]
+    fn the_reported_command_is_the_one_that_would_have_run() {
+        // The gate prints `pinned_install_args`, the same value the forward spawns, so the
+        // command shown is exactly the command vetted — not the typed one.
+        let eye = GyrSeek::with_allow_run(
+            vec![
+                "npm".to_string(),
+                "install".to_string(),
+                "lodash".to_string(),
+            ],
+            false,
+        );
+        let mut pins = std::collections::HashMap::new();
+        pins.insert("lodash".to_string(), "4.17.21".to_string());
+        *eye.package_args.borrow_mut() = Some(vec![2]);
+        let reported = eye.pinned_install_args(&pins);
+        assert_eq!(
+            reported,
+            vec!["npm", "install", "lodash@4.17.21"],
+            "the unpinned argument must be reported at the scanned version"
+        );
+    }
 
     // ---------------------------------------------------------------------------
     // GyrSeek::parse_package_details tests (moved from tests/parser_tests.rs)
