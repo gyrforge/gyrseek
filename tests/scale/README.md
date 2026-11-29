@@ -11,11 +11,17 @@ suite is `tests/uv/uv.lock` at 29 entries, and `tests/npm/package-lock.json` has
 
 ## Why the versions are committed
 
-A lockfile pins exact versions, and a pinned version's baselines are its fixed predecessors, so
-the result does not move when new releases appear. That makes this more deterministic than
-`tests/e2e/native.sh` and `import.sh`, which resolve dependencies on the day they run (the
-live-registry caveat in OPEN #459). Regenerating the lockfile re-opens that door, so do not
-refresh it casually.
+The lockfile fixes **which** package versions are scanned, and a pinned version's baselines are
+its fixed predecessors, so neither moves when new releases appear. That is why the fixture is
+committed rather than generated at run time.
+
+It does **not** make the scan deterministic. Each probe installs one package into an emptied
+`/work` with no lockfile (`npm install <pkg>@<version> --prefix /work --no-save`, `pnpm add
+--lockfile=false`, `uv pip install --target /work`), so that package's own dependencies resolve
+from the registry on the day the test runs, and a new dependency release can change a probe's
+installed tree and therefore its result. This test carries the same live-registry caveat as
+`tests/e2e/native.sh` and `import.sh` (OPEN #459) — no more, no less. Regenerating the lockfile
+additionally re-opens the pinned-version half, so do not refresh it casually.
 
 ## Why `gyrseek.yaml` has exemptions
 

@@ -430,12 +430,42 @@ jobs:
           GYRSEEK_DOCKER_APPARMOR_PROFILE: true
         run: just test-import-npm
 
-      # The only end-to-end scan whose probe count spans several containers: a frozen 84-package
-      # lockfile is 252 probes over 8 containers, exercising probe_chunks, multi-container
-      # batching and sequential trace streaming against real packages. Took about 5 minutes
-      # locally, most of it sequential registry metadata rather than the probes. The fixture has
-      # no install scripts (asserted by the script) and the forwarded install runs with
-      # --ignore-scripts; hashes are left to gyrseek's own lockfile verification.
+  # The only end-to-end scan whose probe count spans several containers: the frozen 84-package
+  # lockfile in tests/scale is 252 probes over 8 containers, exercising probe_chunks,
+  # multi-container batching and sequential trace streaming against real packages. About 5 minutes,
+  # most of it the sequential registry-metadata phase rather than the probes, so it is a job of its
+  # own rather than another step on the npm job. Same parameters as that job: prebuilt scanner
+  # image, AppArmor and seccomp. The fixture has no install scripts (asserted by the script) and the
+  # forwarded install runs with --ignore-scripts; hashes are left to gyrseek's lockfile verification.
+  linux-docker-apparmor-seccomp-scale-test:
+    name: (Linux) (Docker) (AppArmor) (Seccomp) Scan a lockfile at scale
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install system dependencies
+        run: sudo apt-get update && sudo apt-get install -y pkg-config libssl-dev apparmor-utils
+
+      - name: Install latest version of npm
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+
+      - name: Install just
+        uses: extractions/setup-just@53165ef7e734c5c07cb06b3c8e7b647c5aa16db3 # v4
+        with:
+          just-version: '1.58.0'
+
+      - name: Install Rust
+        run: |
+          rustup toolchain install "$RUST_VERSION" --profile minimal --component rustfmt --component clippy
+          rustup default "$RUST_VERSION"
+
+      - name: Build npm pre-built docker scanner image
+        run: just docker-build-npm
+
       - name: Just test a lockfile at scale
         env:
           GYRSEEK_NPM_SCANNER_PREBUILT: true
