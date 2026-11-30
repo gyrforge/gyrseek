@@ -128,9 +128,12 @@ either a failed install (the package blocked for the wrong reason) or, on a pnpm
 gyrseek passes it only when the version in the image is at least that, so an older pnpm is given no
 flag rather than one it would reject.
 
-pnpm 9 and earlier need nothing: they run install scripts anyway. The gap is **pnpm 10.0–10.3**,
-which neither runs install scripts nor accepts either build flag. If your prebuilt image pins pnpm,
-pin it at 10.4 or later; the default path's corepack pnpm is well past that. Check with
+pnpm 9 and earlier need nothing: they run install scripts anyway. **pnpm 10.0–10.3 is refused**:
+it neither runs install scripts nor accepts either build flag, so a probe there could not observe an
+install-time payload and a clean report would not mean anything. The check runs inside the scanner
+container, which exits 126; gyrseek reports that code and the pnpm version in its error and exits 1,
+as it does for any failed sandbox batch. Pin pnpm at 10.4 or later in a prebuilt image (the
+default path's corepack pnpm is well past that), or at 9. Check with
 `docker run --rm <your image> pnpm --version`.
 
 ### The part people get wrong

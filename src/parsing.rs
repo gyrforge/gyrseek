@@ -614,6 +614,31 @@ fn record_local_entry(name: &str) {
     }
 }
 
+/// Dependencies that ship inside another package's tarball (`inBundle`) rather than being resolved
+/// and downloaded on their own. They are not compared on their own either: gyrseek compares a
+/// package against its own published releases, and a bundled copy has none — what npm publishes
+/// under that name is a different artifact. They are covered by the scan of the package that
+/// carries them, whose install trace and file inventory include them, which is why this is reported
+/// as an explanation of the count rather than as a gap (FIXED #529).
+static BUNDLED_ENTRIES: std::sync::Mutex<std::collections::BTreeSet<String>> =
+    std::sync::Mutex::new(std::collections::BTreeSet::new());
+
+fn record_bundled_entry(name: &str, parent: Option<&str>) {
+    if let Ok(mut bundled) = BUNDLED_ENTRIES.lock() {
+        bundled.insert(match parent {
+            Some(parent) if !parent.is_empty() => format!("{name} (inside {parent})"),
+            _ => name.to_string(),
+        });
+    }
+}
+
+/// The bundled dependencies seen so far, sorted and deduplicated.
+pub(crate) fn bundled_lockfile_entries() -> Vec<String> {
+    BUNDLED_ENTRIES
+        .lock()
+        .map_or_else(|_| Vec::new(), |b| b.iter().cloned().collect())
+}
+
 /// The local lockfile entries skipped so far, sorted and deduplicated.
 pub(crate) fn local_lockfile_entries() -> Vec<String> {
     LOCAL_ENTRIES
@@ -1622,18 +1647,24 @@ pub(crate) fn parse_npm_lock(
     };
     let mut found = std::collections::BTreeSet::new();
     let mut remote: Vec<String> = Vec::new();
-    let mut add = |name: &str, entry: &serde_json::Value| {
+    let mut add = |name: &str, entry: &serde_json::Value, parent: Option<&str>| {
         let flag = |k: &str| entry.get(k).and_then(|v| v.as_bool()) == Some(true);
+        // `inBundle` in a v2/v3 lockfile, `bundled` in a v1 one. Missing the v1 spelling did not
+        // merely lose the notice: a bundled entry carries a version and no `resolved`, which reads
+        // as "fetch it from the registry", so the copy inside the carrier's tarball was scanned
+        // against the published package of that name — a report on a different artifact.
+        if flag("inBundle") || flag("bundled") {
+            // Installed as part of `parent`, and compared as part of it.
+            record_bundled_entry(name, parent);
+            return;
+        }
         if flag("link") {
             // A workspace link or a `file:` sibling: the operator's own code, with no published
             // version to compare, and it has no `version` field to classify either.
             record_local_entry(name);
             return;
         }
-        let (Some(version), false) = (
-            entry.get("version").and_then(|v| v.as_str()),
-            flag("inBundle"),
-        ) else {
+        let Some(version) = entry.get("version").and_then(|v| v.as_str()) else {
             return;
         };
         let resolved = entry.get("resolved").and_then(|v| v.as_str()).unwrap_or("");
@@ -1671,7 +1702,7 @@ pub(crate) fn parse_npm_lock(
 
     if let Some(packages) = lock.get("packages").and_then(|v| v.as_object()) {
         for (key, entry) in packages {
-            let Some(path_name) = key.rsplit_once("node_modules/").map(|(_, n)| n) else {
+            let Some((carrier, path_name)) = key.rsplit_once("node_modules/") else {
                 continue; // the root project and workspace members
             };
             // An aliased dependency records the real package name in `name`.
@@ -1679,22 +1710,30 @@ pub(crate) fn parse_npm_lock(
                 .get("name")
                 .and_then(|v| v.as_str())
                 .unwrap_or(path_name);
-            add(name, entry);
+            // `node_modules/foo/node_modules/left-pad` is carried by `foo`; a top-level entry has
+            // nothing before its own `node_modules/`.
+            let parent = carrier
+                .trim_end_matches('/')
+                .rsplit("node_modules/")
+                .next()
+                .filter(|p| !p.is_empty());
+            add(name, entry, parent);
         }
     } else {
         fn walk(
             deps: &serde_json::Map<String, serde_json::Value>,
-            add: &mut impl FnMut(&str, &serde_json::Value),
+            parent: Option<&str>,
+            add: &mut impl FnMut(&str, &serde_json::Value, Option<&str>),
         ) {
             for (name, entry) in deps {
-                add(name, entry);
+                add(name, entry, parent);
                 if let Some(nested) = entry.get("dependencies").and_then(|v| v.as_object()) {
-                    walk(nested, add);
+                    walk(nested, Some(name), add);
                 }
             }
         }
         if let Some(deps) = lock.get("dependencies").and_then(|v| v.as_object()) {
-            walk(deps, &mut add);
+            walk(deps, None, &mut add);
         }
     }
     if !remote.is_empty() {
@@ -5194,6 +5233,76 @@ version = "2.31.0"
                 "{spec} must still be scannable"
             );
         }
+    }
+
+    /// A bundled dependency is not scanned on its own — it has no published releases to compare
+    /// against — but it is installed, so the report says so and names the package that carries it,
+    /// which is the one whose scan does cover it. Both lockfile shapes know the carrier: v2/v3 from
+    /// the entry's path, v1 from the `dependencies` tree it was found in.
+    #[test]
+    fn bundled_dependencies_are_named_with_the_package_that_carries_them() {
+        let v3 = r#"{"lockfileVersion":3,"packages":{
+            "node_modules/lodash":{"version":"4.17.21","resolved":"https://registry.npmjs.org/lodash/-/lodash-4.17.21.tgz"},
+            "node_modules/lodash/node_modules/marker-bundled-v3":{"version":"1.0.0","inBundle":true}}}"#;
+        parse_npm_lock(v3, &exempt(&[])).expect("registry-only");
+
+        // A v1 lockfile spells it `bundled`, not `inBundle`. Getting that wrong did not just lose
+        // the notice: such an entry has a version and no `resolved`, so it was scanned against the
+        // published package of that name instead of being recognised as a copy inside its carrier.
+        let v1 = r#"{"lockfileVersion":1,"dependencies":{
+            "marker-carrier":{"version":"1.0.0","resolved":"https://registry.npmjs.org/marker-carrier/-/marker-carrier-1.0.0.tgz",
+              "dependencies":{"marker-bundled-v1":{"version":"2.0.0","bundled":true}}}}}"#;
+        let scanned_v1 = pkgs(parse_npm_lock(v1, &exempt(&[])).expect("registry-only"));
+        assert_eq!(
+            scanned_v1,
+            ["marker-carrier@1.0.0"],
+            "a bundled copy must not be scanned as the published package of that name"
+        );
+
+        // Scoped names on either side: the carrier is the segment before the *last*
+        // `node_modules/`, so a scoped bundled name does not swallow it and a scoped carrier is
+        // reported whole.
+        let scoped = r#"{"lockfileVersion":3,"packages":{
+            "node_modules/@scope/carrier":{"version":"1.0.0","resolved":"https://registry.npmjs.org/@scope/carrier/-/carrier-1.0.0.tgz"},
+            "node_modules/@scope/carrier/node_modules/marker-bundled-under-scope":{"version":"1.0.0","inBundle":true},
+            "node_modules/lodash/node_modules/@scope/marker-bundled-scoped":{"version":"1.0.0","inBundle":true}}}"#;
+        parse_npm_lock(scoped, &exempt(&[])).expect("registry-only");
+
+        let named = bundled_lockfile_entries();
+        assert!(
+            named
+                .iter()
+                .any(|n| n == "marker-bundled-under-scope (inside @scope/carrier)"),
+            "a scoped carrier is named whole: {named:?}"
+        );
+        assert!(
+            named
+                .iter()
+                .any(|n| n == "@scope/marker-bundled-scoped (inside lodash)"),
+            "a scoped bundled name must not swallow its carrier: {named:?}"
+        );
+        assert!(
+            named
+                .iter()
+                .any(|n| n == "marker-bundled-v3 (inside lodash)"),
+            "{named:?}"
+        );
+        assert!(
+            named
+                .iter()
+                .any(|n| n == "marker-bundled-v1 (inside marker-carrier)"),
+            "{named:?}"
+        );
+        // A bundled entry is not scanned, and not reported as a local entry either: the two
+        // notices describe different situations and must not be conflated.
+        let scanned = pkgs(parse_npm_lock(v3, &exempt(&[])).unwrap());
+        assert_eq!(scanned, ["lodash@4.17.21"], "{scanned:?}");
+        assert!(
+            !local_lockfile_entries()
+                .iter()
+                .any(|n| n.starts_with("marker-bundled")),
+            "a bundled dependency is not a local entry"
+        );
     }
 
     /// The refusal names the target, and a URL target carries whatever the operator typed into

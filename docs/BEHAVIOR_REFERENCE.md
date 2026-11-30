@@ -56,8 +56,18 @@ Details worth knowing once you're past the basics.
   pnpm the refusal names what the lockfile did hold, so "no registry packages to scan" is not
   mistaken for an empty file; the Python managers refuse with "no packages found in <lockfile>" and
   do not list them.
-  Bundled dependencies (`inBundle`, shipped inside another package's tarball) are the one exclusion
-  that is still silent (OPEN #529).
+- **A bundled dependency is covered by the package that carries it.** A dependency shipped inside
+  another package's tarball (`inBundle` in a v2/v3 lockfile, `bundled` in a v1 one) is never resolved
+  or downloaded on its own, so there are no
+  published releases of it to compare against — what npm publishes under that name is a different
+  artifact. It is covered by the scan of the package carrying it: its files arrive in that package's
+  install, so they are in its trace and its file inventory, compared against what the earlier
+  versions carried. `gyrseek` names them and says which package carries each, so the count in
+  `Testing N package(s)` is explained rather than left to guess at (FIXED #529):
+
+  ```
+  ℹ️ [gyrseek] 1 bundled dependency is not scanned separately: tiny-dep (inside left-pad). …
+  ```
 
 **Execution & caching**
 

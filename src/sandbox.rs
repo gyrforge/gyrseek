@@ -1420,8 +1420,20 @@ fn image_setup_steps(manager: &str, prebuilt: bool) -> Vec<String> {
         }
     }
     steps.push(required_programs_step(manager));
+    if manager == "pnpm" {
+        steps.push(PNPM_VERSION_FLOOR_STEP.to_string());
+    }
     steps
 }
+
+/// pnpm 10.0 to 10.3 refuse to run a dependency's install scripts and accept neither build flag,
+/// so a probe there cannot observe an install-time payload at all — the dominant attack shape, and
+/// the one gyrseek exists for. Scanning on anyway would report a clean package as clean without
+/// having run the thing that makes it dangerous, so the batch is refused with the same exit 126 a
+/// missing program gets, naming the version and the floor (OPEN #530). pnpm 9 and earlier run
+/// install scripts regardless and are fine; the default (non-prebuilt) path installs a current pnpm
+/// through corepack, so in practice only a prebuilt image that pins pnpm can trip this.
+const PNPM_VERSION_FLOOR_STEP: &str = r#"v=$(pnpm --version 2>/dev/null); maj=${v%%.*}; rest=${v#*.}; min=${rest%%.*}; bad=; case "$maj$min" in ''|*[!0-9]*) bad=1 ;; *) [ "$rest" = "$v" ] && bad=1 ;; esac; if [ -n "$bad" ]; then echo "gyrseek: cannot read a version from 'pnpm --version' in this image (got '$v'), so whether it runs a dependency's install scripts is unknown and a clean report could not be trusted. Use an image whose pnpm reports a normal version (GYRSEEK_NPM_SCANNER_IMAGE)." >&2; exit 126; fi; if [ "$maj" -eq 10 ] && [ "$min" -lt 4 ]; then echo "gyrseek: this image has pnpm $v, which neither runs a dependency's install scripts nor accepts --allow-build, so an install-time payload could not be observed and a clean report would not mean anything. Use pnpm 10.4 or later in the image (GYRSEEK_NPM_SCANNER_IMAGE), or pnpm 9, which runs install scripts anyway." >&2; exit 126; fi"#;
 
 /// Shell commands that scan the installed file tree for class-specific IoCs:
 /// `.pth` files with executable content (Hades/Miasma pattern), unexpected
@@ -2267,14 +2279,14 @@ mod tests {
         ARTIFACT_INVENTORY_NODE, ARTIFACT_INVENTORY_PYTHON, DEFAULT_MEM_LIMIT, DEFAULT_TRACE_LIMIT,
         EMBEDDED_APPARMOR_PROFILE_NAME, EMBEDDED_APPARMOR_PROFILE_TEXT,
         EMBEDDED_SECCOMP_PROFILE_JSON, KILL_PAYLOAD_PROCESSES_STEP, OUTSIDE_WORK_DIRS,
-        PNPM_ALLOW_BUILDS_STEP, REQUIRED_SCANNER_PROGRAMS, SCANNER_USER, TRACE_FUNCTIONS,
-        WORK_RESET_STEP, base64_decode, build_artifact_scan_steps, build_docker_run_args,
-        build_matrix_script, build_runner_from_env, cap_trace_limit_to_memory,
-        docker_apparmor_enabled_from_env, docker_apparmor_profile_name, image_setup_steps,
-        install_invocation, install_output_tail, is_valid_size, probe_file, probe_installer,
-        probe_timeout_message, read_frames, read_install_failure, required_programs_step,
-        sandbox_max_processes, sandbox_mem_limit, sandbox_trace_limit, scanner_image_var,
-        scanner_user_setup_steps, size_to_bytes, strace_install_command,
+        PNPM_ALLOW_BUILDS_STEP, PNPM_VERSION_FLOOR_STEP, REQUIRED_SCANNER_PROGRAMS, SCANNER_USER,
+        TRACE_FUNCTIONS, WORK_RESET_STEP, base64_decode, build_artifact_scan_steps,
+        build_docker_run_args, build_matrix_script, build_runner_from_env,
+        cap_trace_limit_to_memory, docker_apparmor_enabled_from_env, docker_apparmor_profile_name,
+        image_setup_steps, install_invocation, install_output_tail, is_valid_size, probe_file,
+        probe_installer, probe_timeout_message, read_frames, read_install_failure,
+        required_programs_step, sandbox_max_processes, sandbox_mem_limit, sandbox_trace_limit,
+        scanner_image_var, scanner_user_setup_steps, size_to_bytes, strace_install_command,
     };
     use super::{
         DockerRunner, INSTALL_OUTPUT_READ_BYTES, collect_probe_traces, import_invocation,
@@ -5298,12 +5310,75 @@ useradd -m -d /home/gyrseek -s /bin/sh gyrseek; chown gyrseek /work; runuser -u 
         assert_eq!(args.get(add + 1), Some(&"'pkg-a@1.0.0'"), "{invocation}");
         assert!(args.contains(&"--dir"), "{invocation}");
 
+        // pnpm 10.0–10.3 can observe nothing at install time, so the image is refused outright
+        // rather than scanned with that check dead (FIXED #530).
+        let setup = image_setup_steps("pnpm", true).join("\n");
+        assert!(setup.contains(PNPM_VERSION_FLOOR_STEP), "{setup}");
+        for manager in ["npm", "pip", "uv", "poetry"] {
+            assert!(
+                !image_setup_steps(manager, true)
+                    .join("\n")
+                    .contains("pnpm --version"),
+                "{manager} must not be version-checked for pnpm"
+            );
+        }
+
         // Only pnpm needs any of this: npm and the Python managers run install scripts as they are.
         for manager in ["npm", "pip", "uv", "poetry"] {
             let other = build_matrix_script(manager, &probes, true, 300);
             assert!(
                 !other.contains("GYRSEEK_PNPM_BUILDS") && !other.contains("--allow-build"),
                 "{manager} must not be given a pnpm setting: {other}"
+            );
+        }
+    }
+
+    /// Both pnpm version checks are shell, so they are tested by **running** them with a stubbed
+    /// `pnpm --version` rather than by matching their text: a `contains` check would have passed
+    /// just as happily while the comparison itself was wrong. An unreadable version refuses too —
+    /// if we cannot tell whether this pnpm runs install scripts, a clean report cannot be trusted,
+    /// so the only safe answer is to stop (FIXED #530).
+    #[test]
+    fn the_pnpm_version_checks_decide_by_running_against_each_version() {
+        let run = |snippet: &str, version: &str| -> (bool, String) {
+            let out = std::process::Command::new("sh")
+                .arg("-c")
+                .arg(format!(
+                    "pnpm() {{ echo '{version}'; }}
+{snippet}
+echo GYRSEEK_OK:[$GYRSEEK_PNPM_BUILDS]"
+                ))
+                .output()
+                .expect("sh runs");
+            (
+                out.status.success(),
+                String::from_utf8_lossy(&out.stdout).to_string(),
+            )
+        };
+
+        for (version, refused) in [
+            ("10.4.1", false),
+            ("10.16.0", false),
+            ("12.23.0", false),
+            ("9.15.9", false),
+            ("10.0.0", true),
+            ("10.3.0", true),
+            // Nothing usable came back: refuse rather than scan without knowing.
+            ("10", true),
+            ("abc", true),
+            ("", true),
+        ] {
+            let (ok, _) = run(PNPM_VERSION_FLOOR_STEP, version);
+            assert_eq!(!ok, refused, "floor check on pnpm {version:?}");
+
+            // The flag is passed only where it is accepted, and never where the floor refuses.
+            let (_, out) = run(PNPM_ALLOW_BUILDS_STEP, version);
+            let flagged = out.contains("GYRSEEK_OK:[1]");
+            let expected = matches!(version, "10.4.1" | "10.16.0" | "12.23.0");
+            assert_eq!(flagged, expected, "flag on pnpm {version:?}: {out}");
+            assert!(
+                !(flagged && refused),
+                "pnpm {version:?} cannot be both flagged and refused"
             );
         }
     }
