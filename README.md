@@ -1,6 +1,7 @@
 # gyrseek
 
 [![CI](https://github.com/gyrforge/gyrseek/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/gyrforge/gyrseek/actions/workflows/ci.yml?query=branch%3Amain)
+[![OpenSSF Scorecard](https://api.scorecard.dev/projects/github.com/gyrforge/gyrseek/badge)](https://scorecard.dev/viewer/?uri=github.com/gyrforge/gyrseek)
 
 `gyrseek` is a Rust CLI wrapper that sits in front of your package manager. Before it lets an install or update run, it installs the target version (and a couple of older "baseline" versions) inside a sandbox, traces their behavior with `strace`, and **blocks the command if the new version does something the older ones never did** — like contacting a new network endpoint or running a hidden `git clone`.
 
