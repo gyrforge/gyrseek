@@ -155,7 +155,7 @@ jobs:
 
       - name: Install gyrseek
         id: gyrseek
-        uses: gyrforge/gyrseek-action@5532d9bbe425c1a0e77c02c33e552dd47ffefb02 # v1.3.0
+        uses: gyrforge/gyrseek-action@ecc3afc4376948be7b9a89d85a7c8cfb77d18629 # v1.4.0
         with:
           version: ${{ env.GYRSEEK_VERSION }}
 
