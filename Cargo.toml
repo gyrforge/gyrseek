@@ -52,4 +52,4 @@ pep440_rs = "0.7"
 tempfile = "3"
 dns-lookup = "2"
 chrono = { version = "0.4", features = ["clock"] }
-toml = { version = "0.8", default-features = false, features = ["parse"] }
+toml = { version = "0.9", default-features = false, features = ["parse"] }
